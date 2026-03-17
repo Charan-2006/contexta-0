@@ -39,11 +39,11 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #F1F5F9;
+  background: var(--background);
 }
 
 .dark ::-webkit-scrollbar-track {
-  background: #1F2937;
+  background: var(--background);
 }
 
 ::-webkit-scrollbar-thumb {

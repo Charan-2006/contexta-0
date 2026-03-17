@@ -1,6 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, startTransition } from "react";
+import IncidentAnalysisPanel from "@/components/dashboard/IncidentAnalysisPanel";
+import LedgerView from "@/components/dashboard/LedgerView";
+import RiskHeatmap from "@/components/dashboard/RiskHeatmap";
+import AssetRiskBadge from "@/components/common/AssetRiskBadge";
+import IncidentTimeline from "@/components/dashboard/IncidentTimeline";
+import AttackSimulator from "@/components/AttackSimulator";
 
 // ─── PALETTE & CONSTANTS ───────────────────────────────────────────────────
 const C = {
@@ -125,12 +131,13 @@ function genBlock() {
 // ─── REUSABLE UI ──────────────────────────────────────────────────────────
 function Card({ children, style={}, glow }) {
   return (
-    <div style={{
+    <div className="ctx-card-hover" style={{
       background:C.card,
       border:`1px solid ${glow?glow+"44":C.border}`,
       borderRadius:8,
       padding:16,
       boxShadow: glow?"0 0 10px rgba(34,211,238,0.15)":"none",
+      transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
       ...style
     }}>{children}</div>
   );
@@ -658,6 +665,9 @@ function AgentDiscussionOverlay({ isOpen, onClose, riskName, messages, isLoading
 
 // ─── MAIN APP ─────────────────────────────────────────────────────────────
 export default function ContexaSOC() {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
   const [page, setPage] = useState("dashboard");
   const [threats, setThreats] = useState(() => Array.from({length:12},genThreat));
   const [cves, setCves] = useState([]);
@@ -893,23 +903,34 @@ export default function ContexaSOC() {
   useEffect(()=>{
     if(!running) return;
     const t = setInterval(()=>{
+      // Avoid doing heavy simulated updates while the tab is backgrounded.
+      if (typeof document !== "undefined" && document.hidden) return;
+
       const e = genThreat();
-      setThreats(p=>[e,...p].slice(0,100));
-      if(Math.random()>0.7) setBlocks(p=>[genBlock(),...p].slice(0,30));
-      setBwvsScore(s=>Math.max(1,Math.min(10,+(s+rnd(-0.3,0.3)).toFixed(1))));
+      const nextBlock = Math.random()>0.75 ? genBlock() : null;
       const agent = rndPick(AGENTS);
-      setAgentLogs(p=>[{
+      const nextLog = {
         ts:new Date().toLocaleTimeString(), agent:agent.name,
         msg:rndPick(["Correlating IOC with MITRE ATT&CK","Scanning lateral movement paths","Updating BWVS score","Executing isolation playbook","Querying NVD for patch status","Flagging anomalous user behavior","Cross-referencing CISA KEV feed","Dispatching containment order"]),
         color:agent.color,
         at: Date.now(),
-      },...p].slice(0,50));
-    },1200);
+      };
+
+      // Mark these periodic updates as non-urgent so UI stays responsive.
+      startTransition(() => {
+        setThreats(p=>[e,...p].slice(0,30));
+        if(nextBlock) setBlocks(p=>[nextBlock,...p].slice(0,15));
+        setBwvsScore(s=>Math.max(1,Math.min(10,+(s+rnd(-0.2,0.2)).toFixed(1))));
+        setAgentLogs(p=>[nextLog,...p].slice(0,15));
+      });
+    },3000);
     return ()=>clearInterval(t);
   },[running]);
 
   const critCount = threats.filter(t=>t.severity==="CRITICAL").length;
   const activeThreats = threats.filter(t=>t.status!=="RESOLVED").length;
+
+  if (!mounted) return <div style={{ minHeight: "100vh", background: C.bg }} />;
 
   return (
     <div style={{ display:"flex", height:"100vh", background:C.bg, color:C.text, fontFamily:"'Inter','Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif", fontSize:13, overflow:"hidden" }}>
@@ -922,7 +943,8 @@ export default function ContexaSOC() {
         ::-webkit-scrollbar-thumb{background:rgba(99,102,241,0.45);border-radius:2px}
         .ctx-nav:hover{background:#0f0f22!important;color:#fff!important}
         .ctx-row:hover{background:#0d0d20!important;cursor:pointer}
-        .ctx-card-hover:hover{border-color:rgba(34,211,238,0.6)!important;filter:brightness(1.06);transform:translateY(-1px);transition:all 0.2s}
+        .ctx-card-hover{transition:all 0.3s cubic-bezier(0.4, 0, 0.2, 1)}
+        .ctx-card-hover:hover{border-color:rgba(34,211,238,0.6)!important;filter:brightness(1.06);transform:translateY(-4px);box-shadow:0 12px 24px rgba(0,0,0,0.5), 0 0 20px rgba(34,211,238,0.1)!important;transition:all 0.3s cubic-bezier(0.4, 0, 0.2, 1);z-index:10}
       `}</style>
 
       {/* ── SIDEBAR ── */}
@@ -1014,15 +1036,18 @@ export default function ContexaSOC() {
                 <Card glow={C.accent}>
                   <Label color={C.accent}>LIVE THREAT STREAM</Label>
                   <div style={{ maxHeight:280, overflowY:"auto" }}>
-                    <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr", gap:0, color:C.muted, fontSize:10, letterSpacing:1, padding:"4px 0", borderBottom:`1px solid ${C.border}`, marginBottom:4 }}>
-                      <span>TYPE</span><span>SEVERITY</span><span>SOURCE</span><span>STATUS</span>
+                    <div style={{ display:"grid", gridTemplateColumns:"0.9fr 0.9fr 1.7fr 1.1fr", gap:0, color:C.muted, fontSize:10, letterSpacing:1, padding:"4px 0", borderBottom:`1px solid ${C.border}`, marginBottom:4 }}>
+                      <span>TYPE</span><span>SEVERITY</span><span>SOURCE / RISK</span><span>STATUS</span>
                     </div>
                     {threats.slice(0,20).map(t=>(
                       <div key={t.id} className="ctx-row" onClick={()=>setSelected(t===selected?null:t)}
-                        style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr", padding:"5px 0", borderBottom:`1px solid ${C.border}`, background:selected===t?C.dim:"transparent" }}>
+                        style={{ display:"grid", gridTemplateColumns:"0.9fr 0.9fr 1.7fr 1.1fr", padding:"5px 0", borderBottom:`1px solid ${C.border}`, background:selected===t?`${C.indigo}33`:"transparent" }}>
                         <span style={{ color:SEV_COLORS[t.severity], fontSize:11 }}>{t.type}</span>
                         <Badge label={t.severity} color={SEV_COLORS[t.severity]} />
-                        <span style={{ color:C.muted, fontSize:10 }}>{t.src.slice(0,12)}</span>
+                        <span style={{ display:"flex", alignItems:"center", gap:8 }}>
+                          <span style={{ color:C.muted, fontSize:10 }}>{t.src}</span>
+                          <AssetRiskBadge assetId={t.src} />
+                        </span>
                         <span style={{ display:"flex", alignItems:"center", gap:6 }}>
                           <span style={{ color:t.status==="RESOLVED"?C.green:t.status==="ESCALATED"?C.red:C.yellow, fontSize:10 }}>{t.status}</span>
                           <button onClick={(e)=>{e.stopPropagation();handleAgentDiscussion(`${t.type} attack from ${t.src} — ${t.severity}`);}} style={{ background:C.accent+"22", border:`1px solid ${C.accent}44`, borderRadius:3, color:C.accent, padding:"1px 6px", fontSize:9, cursor:"pointer", fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>DISCUSS</button>
@@ -1046,6 +1071,8 @@ export default function ContexaSOC() {
                   </div>
                 </Card>
               </div>
+
+              <RiskHeatmap />
 
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:16 }}>
                 <Card>
@@ -1093,26 +1120,30 @@ export default function ContexaSOC() {
 
           {/* ══ SENTINEL AI ══ */}
           {page==="sentinel" && (
-            <div>
+            <div style={{ height: "calc(100vh - 120px)", display: "flex", flexDirection: "column" }}>
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr", gap:12, marginBottom:20 }}>
                 <StatBox label="AUTOENCODER" value="ACTIVE" sub="Anomaly baseline layer" color={C.purple} />
                 <StatBox label="LSTM LAYER" value="ACTIVE" sub="Temporal pattern detection" color={C.cyan} />
                 <StatBox label="ISOLATION FOREST" value="ACTIVE" sub="Outlier isolation scoring" color={C.orange} />
                 <StatBox label="XGBOOST" value="89.47%" sub="Classification accuracy" color={C.green} />
               </div>
-              <div style={{ display:"grid", gridTemplateColumns:"2fr 1fr", gap:16 }}>
-                <Card glow={C.red}>
+              <div style={{ display:"grid", gridTemplateColumns:"2fr 1fr", gap:16, flex: 1, minHeight: 0 }}>
+                <Card glow={C.red} style={{ display: "flex", flexDirection: "column", height: "100%" }}>
                   <Label color={C.red}>DETECTED THREATS — ALL LAYERS</Label>
-                  <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr 1fr 1fr 0.7fr", color:C.muted, fontSize:10, letterSpacing:1, padding:"4px 0", borderBottom:`1px solid ${C.border}`, marginBottom:4 }}>
-                    <span>TIME</span><span>TYPE</span><span>SEVERITY</span><span>ANOMALY</span><span>CONFIDENCE</span><span>AGENT</span><span>ACTION</span>
+                  <div style={{ display:"grid", gridTemplateColumns:"0.8fr 1fr 0.8fr 1.7fr 0.8fr 0.8fr 0.6fr 0.7fr", color:C.muted, fontSize:10, letterSpacing:1, padding:"4px 0", borderBottom:`1px solid ${C.border}`, marginBottom:4, flexShrink: 0 }}>
+                    <span>TIME</span><span>TYPE</span><span>SEVERITY</span><span>ASSET / RISK</span><span>ANOMALY</span><span>CONFIDENCE</span><span>AGENT</span><span>ACTION</span>
                   </div>
-                  <div style={{ maxHeight:420, overflowY:"scroll", marginRight:-12, paddingRight:12 }}>
+                  <div style={{ flex: 1, overflowY:"scroll", marginRight:-12, paddingRight:12 }}>
                     {threats.map(t=>(
                       <div key={t.id} className="ctx-row" onClick={()=>setSelected(t===selected?null:t)}
-                        style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr 1fr 1fr 0.7fr", padding:"5px 0", borderBottom:`1px solid ${C.border}`, background:selected===t?C.dim:"transparent", borderLeft:selected===t?`2px solid ${SEV_COLORS[t.severity]}`:"2px solid transparent", alignItems:"center" }}>
+                        style={{ display:"grid", gridTemplateColumns:"0.8fr 1fr 0.8fr 1.7fr 0.8fr 0.8fr 0.6fr 0.7fr", padding:"5px 0", borderBottom:`1px solid ${C.border}`, background:selected===t?`${C.indigo}33`:"transparent", borderLeft:selected===t?`2px solid ${SEV_COLORS[t.severity]}`:"2px solid transparent", alignItems:"center" }}>
                         <span style={{ color:C.muted, fontSize:10 }}>{new Date(t.ts).toLocaleTimeString()}</span>
                         <span style={{ color:SEV_COLORS[t.severity], fontSize:11 }}>{t.type}</span>
                         <Badge label={t.severity} color={SEV_COLORS[t.severity]} />
+                        <span style={{ display:"flex", alignItems:"center", gap:6 }}>
+                          <span style={{ color:C.muted, fontSize:10 }}>{t.src}</span>
+                          <AssetRiskBadge assetId={t.src} />
+                        </span>
                         <span style={{ color:C.orange, fontSize:11 }}>{rnd(0.5,0.99).toFixed(3)}</span>
                         <span style={{ color:C.green, fontSize:11 }}>{(rnd(70,99)).toFixed(1)}%</span>
                         <span style={{ color:C.muted, fontSize:10 }}>{t.agent?.split(" ")[0]}</span>
@@ -1129,7 +1160,6 @@ export default function ContexaSOC() {
                       { name:"LSTM (seq-60)", acc:"87.91%", type:"Temporal", color:C.cyan },
                       { name:"Isolation Forest", acc:"86.63%", type:"Outlier Detection", color:C.orange },
                       { name:"XGBoost", acc:"89.47%", type:"Supervised", color:C.green },
-                      { name:"SHAP XAI", acc:"Active", type:"Explainability", color:C.yellow },
                     ].map(m=>(
                       <div key={m.name} style={{ marginBottom:8, padding:"7px 10px", background:C.surface, borderRadius:4, borderLeft:`2px solid ${m.color}` }}>
                         <div style={{ display:"flex", justifyContent:"space-between" }}>
@@ -1139,28 +1169,13 @@ export default function ContexaSOC() {
                         <span style={{ color:C.muted, fontSize:10 }}>{m.type}</span>
                       </div>
                     ))}
+                    <div style={{ marginTop: 12 }}>
+                      <IncidentAnalysisPanel incidentId={selected ? String(selected.id).split(".")[0] : "demo-incident"} />
+                    </div>
+                    <div style={{ marginTop: 12 }}>
+                      <IncidentTimeline incidentId={selected ? String(selected.id).split(".")[0] : "demo-incident"} />
+                    </div>
                   </Card>
-                  {selected && (
-                    <Card glow={SEV_COLORS[selected.severity]}>
-                      <Label color={SEV_COLORS[selected.severity]}>SHAP EXPLANATION</Label>
-                      <div style={{ color:SEV_COLORS[selected.severity], fontWeight:700, marginBottom:8 }}>{selected.type}</div>
-                      {["Bytes/sec","SYN ratio","IAT mean","Payload entropy","Pkt length"].map(f=>{
-                        const v = rnd(-1,1);
-                        return (
-                          <div key={f} style={{ marginBottom:6 }}>
-                            <div style={{ display:"flex", justifyContent:"space-between", fontSize:10, marginBottom:2 }}>
-                              <span style={{ color:C.muted }}>{f}</span>
-                              <span style={{ color:v>0?C.red:C.green }}>{v>0?"+":""}{v.toFixed(3)}</span>
-                            </div>
-                            <div style={{ background:C.dim, borderRadius:3, height:4, position:"relative" }}>
-                              <div style={{ position:"absolute", left:v<0?`${50+v*50}%`:"50%", width:`${Math.abs(v)*50}%`, height:"100%", background:v>0?C.red:C.green, borderRadius:3 }} />
-                              <div style={{ position:"absolute", left:"50%", top:0, width:1, height:"100%", background:C.border2 }} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </Card>
-                  )}
                 </div>
               </div>
             </div>
@@ -1202,7 +1217,7 @@ export default function ContexaSOC() {
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
                 <Card>
                   <Label color={C.red}>HIGHEST BWVS THREATS</Label>
-                  {threats.sort((a,b)=>b.bwvs-a.bwvs).slice(0,8).map(t=>(
+                  {[...threats].sort((a,b)=>b.bwvs-a.bwvs).slice(0,8).map(t=>(
                     <div key={t.id} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"6px 0", borderBottom:`1px solid ${C.border}` }}>
                       <div>
                         <span style={{ color:SEV_COLORS[t.severity], fontSize:12 }}>{t.type}</span>
@@ -1287,6 +1302,9 @@ export default function ContexaSOC() {
                   </Card>
                 </div>
               </div>
+              <div style={{ marginTop: 20 }}>
+                <AttackSimulator />
+              </div>
             </div>
           )}
 
@@ -1355,6 +1373,9 @@ export default function ContexaSOC() {
                     ))}
                   </div>
                 </Card>
+              </div>
+              <div style={{ marginTop: 16 }}>
+                <LedgerView />
               </div>
             </div>
           )}

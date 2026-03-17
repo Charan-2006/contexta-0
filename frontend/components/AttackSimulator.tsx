@@ -3,13 +3,47 @@
 import { useState, useEffect } from "react";
 import { Play, Pause, RotateCcw, Target, Zap, Loader2, AlertCircle } from "lucide-react";
 import { twinApi, type TwinStats, type SimulationResult } from "@/lib/api";
+import SimulationPanel from "./dashboard/SimulationPanel";
+
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  bg: "rgba(0,0,0,0.35)",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  purple: "#A78BFA",
+  green: "#10B981",
+  red: "#EF4444",
+  orange: "#F97316",
+  yellow: "#FBBF24"
+};
+
+const Badge = ({ label, color }: { label: string; color: string }) => (
+  <span style={{ 
+    background: color + "15", 
+    border: `1px solid ${color}40`, 
+    color, 
+    padding: "2px 6px", 
+    borderRadius: 4, 
+    fontSize: 9, 
+    fontWeight: 700, 
+    letterSpacing: 0.5, 
+    whiteSpace: "nowrap",
+    fontFamily: "'JetBrains Mono', monospace"
+  }}>
+    {label}
+  </span>
+);
 
 export default function AttackSimulator() {
   const [twinStats, setTwinStats] = useState<TwinStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [simulating, setSimulating] = useState(false);
-  const [simulationResult, setSimulationResult] =
-    useState<SimulationResult | null>(null);
+  const [simulationResult, setSimulationResult] = useState<SimulationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attackType, setAttackType] = useState<string>("ransomware");
 
@@ -22,7 +56,6 @@ export default function AttackSimulator() {
         setError(null);
       } catch (err) {
         console.warn("Digital twin API unavailable:", err);
-        // Don't set error for stats - just continue with default values
       } finally {
         setLoading(false);
       }
@@ -42,18 +75,7 @@ export default function AttackSimulator() {
     } catch (err: unknown) {
       console.error("Simulation failed:", err);
       let errorMessage = "Simulation failed. Please ensure the backend is running.";
-      
-      if (err instanceof Error) {
-        errorMessage = err.message;
-      } else if (typeof err === 'object' && err !== null) {
-        const errObj = err as { message?: string; status?: number; detail?: string };
-        if (errObj.message) {
-          errorMessage = errObj.message;
-        } else if (errObj.detail) {
-          errorMessage = errObj.detail;
-        }
-      }
-      
+      if (err instanceof Error) errorMessage = err.message;
       setError(errorMessage);
     } finally {
       setSimulating(false);
@@ -79,156 +101,150 @@ export default function AttackSimulator() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-            Attack Path Simulator
-          </h1>
-          {loading && (
-            <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
-          )}
-          {twinStats && (
-            <span className="text-sm text-gray-500">
-              ({twinStats.total_nodes} nodes, {twinStats.total_edges}{" "}
-              connections)
-            </span>
-          )}
+    <div className="ctx-card-hover" style={{ display: "flex", flexDirection: "column", gap: 20, fontFamily: "Inter, sans-serif" }}>
+      {/* Header */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <h1 style={{ color: C.text, fontSize: 16, fontWeight: 700, margin: 0, letterSpacing: 1 }}>ATTACK PATH SIMULATOR</h1>
+          {loading && <Loader2 className="w-4 h-4" style={{ color: C.muted, animation: "spin 1s linear infinite" }} />}
+          {twinStats && <span style={{ color: C.muted, fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}>({twinStats.total_nodes} nodes, {twinStats.total_edges} edges)</span>}
         </div>
-        <div className="flex items-center space-x-3">
-          {/* Attack Type Selector */}
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <select
             value={attackType}
             onChange={(e) => setAttackType(e.target.value)}
-            className="px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
+            style={{ 
+              background: C.surface, 
+              color: C.text, 
+              border: `1px solid ${C.border}`, 
+              borderRadius: 4, 
+              padding: "6px 12px", 
+              fontSize: 11, 
+              outline: "none", 
+              fontFamily: "'JetBrains Mono', monospace",
+              textTransform: "uppercase"
+            }}
           >
             <option value="ransomware">Ransomware</option>
-            <option value="apt">APT</option>
+            <option value="apt">APT Campaign</option>
             <option value="insider">Insider Threat</option>
             <option value="ddos">DDoS</option>
           </select>
           <button
             onClick={runSimulation}
             disabled={simulating}
-            className="flex items-center space-x-2 px-4 py-2 bg-success text-white rounded-md hover:bg-green-700 transition-colors disabled:opacity-50"
+            style={{ 
+              background: C.accent+"22", 
+              color: C.accent, 
+              border: `1px solid ${C.accent}55`, 
+              padding: "6px 16px", 
+              borderRadius: 4, 
+              display: "flex", 
+              alignItems: "center", 
+              gap: 8, 
+              cursor: simulating ? "not-allowed" : "pointer", 
+              fontSize: 11, 
+              fontWeight: 600, 
+              letterSpacing: 1 
+            }}
           >
-            {simulating ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Play className="w-4 h-4" />
-            )}
-            <span className="text-sm font-medium">
-              {simulating ? "Running..." : "Start Simulation"}
-            </span>
-          </button>
-          <button className="flex items-center space-x-2 px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-white rounded-md hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors">
-            <Pause className="w-4 h-4" />
-            <span className="text-sm font-medium">Pause</span>
+            {simulating ? <Loader2 className="w-3.5 h-3.5" style={{ animation: "spin 1s linear infinite" }} /> : <Play className="w-3.5 h-3.5" />}
+            {simulating ? "RUNNING..." : "START SIMULATION"}
           </button>
           <button
             onClick={resetSimulation}
-            className="flex items-center space-x-2 px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-white rounded-md hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors"
+            style={{ 
+              background: C.surface, 
+              color: C.muted, 
+              border: `1px solid ${C.border}`, 
+              padding: "6px 16px", 
+              borderRadius: 4, 
+              display: "flex", 
+              alignItems: "center", 
+              gap: 8, 
+              cursor: "pointer", 
+              fontSize: 11, 
+              fontWeight: 600, 
+              letterSpacing: 1 
+            }}
           >
-            <RotateCcw className="w-4 h-4" />
-            <span className="text-sm font-medium">Reset</span>
+            <RotateCcw className="w-3.5 h-3.5" /> RESET
           </button>
         </div>
       </div>
 
-      {/* Error Display */}
       {error && (
-        <div className="flex items-center gap-2 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md text-red-700 dark:text-red-300">
-          <AlertCircle className="w-5 h-5 flex-shrink-0" />
-          <span className="text-sm">{error}</span>
+        <div style={{ background: C.red+"15", border: `1px solid ${C.red}40`, color: C.red, padding: 12, borderRadius: 6, display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+          <AlertCircle className="w-4 h-4" /> {error}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Attack Graph Canvas */}
-        <div className="lg:col-span-2 bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6 transition-colors">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-            Attack Path Visualization
-          </h3>
-          <div className="bg-gray-50 dark:bg-gray-700 rounded-md h-96 overflow-auto border-2 border-dashed border-gray-300 dark:border-gray-600 p-4">
+      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
+        {/* Graph Canvas */}
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, boxShadow: `0 4px 20px ${C.bg}` }}>
+          <div style={{ color: C.accent, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>VISUALIZATION CANVAS</div>
+          <div style={{ background: C.surface, border: `1px dashed ${C.border2}`, borderRadius: 6, height: 420, padding: 16, overflowY: "auto" }}>
             {simulating ? (
-              <div className="flex items-center justify-center h-full">
-                <div className="text-center">
-                  <Loader2 className="w-12 h-12 text-primary animate-spin mx-auto mb-3" />
-                  <p className="text-gray-600 dark:text-white font-medium">
-                    Running Simulation...
-                  </p>
-                  <p className="text-sm text-gray-500 dark:text-gray-300 mt-1">
-                    Analyzing attack paths and blast radius
-                  </p>
-                </div>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", color: C.accent }}>
+                <Loader2 className="w-10 h-10 mb-4" style={{ animation: "spin 1.5s linear infinite" }} />
+                <div style={{ fontSize: 13, fontWeight: 600, letterSpacing: 1 }}>ANALYZING PATHS & BLAST RADIUS...</div>
               </div>
             ) : simulationResult && simulationResult.paths_found?.length > 0 ? (
-              <div className="space-y-4">
-                <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 mb-4">
-                  <span className="px-2 py-1 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 rounded text-xs font-medium">
-                    {simulationResult.attack_type?.toUpperCase()}
-                  </span>
-                  <span>Entry: <strong>{simulationResult.entry_point}</strong></span>
-                  {simulationResult.target && <span>→ Target: <strong>{simulationResult.target}</strong></span>}
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 11, color: C.muted }}>
+                  <Badge label={simulationResult.attack_type?.toUpperCase() || "UNKNOWN"} color={C.red} />
+                  <span>Entry: <b style={{ color: C.text }}>{simulationResult.entry_point}</b></span>
+                  {simulationResult.target && <span>→ Target: <b style={{ color: C.text }}>{simulationResult.target}</b></span>}
                 </div>
                 
-                {/* Attack Paths Visualization */}
-                <div className="space-y-3">
-                  <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-200">
-                    Attack Paths Found ({simulationResult.paths_found.length})
-                  </h4>
+                <div>
+                  <div style={{ color: C.text, fontSize: 12, fontWeight: 600, marginBottom: 8, letterSpacing: 0.5 }}>
+                    ATTACK PATHS FOUND ({simulationResult.paths_found.length})
+                  </div>
                   {simulationResult.paths_found.slice(0, 5).map((pathInfo, idx) => (
-                    <div key={idx} className="bg-white dark:bg-gray-800 rounded-md p-3 border border-gray-200 dark:border-gray-600">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                          Path {idx + 1}
-                        </span>
-                        <span className={`text-xs px-2 py-0.5 rounded font-medium ${
-                          pathInfo.risk_score >= 8 ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' :
-                          pathInfo.risk_score >= 5 ? 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300' :
-                          'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-                        }`}>
-                          Risk: {pathInfo.risk_score?.toFixed(1) || 'N/A'}
-                        </span>
+                    <div key={idx} style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 12px", marginBottom: 8 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+                        <span style={{ color: C.muted, fontSize: 10, letterSpacing: 1 }}>PATH {idx + 1}</span>
+                        <Badge 
+                          label={`RISK: ${pathInfo.risk_score?.toFixed(1) || 'N/A'}`} 
+                          color={pathInfo.risk_score >= 8 ? C.red : pathInfo.risk_score >= 5 ? C.orange : C.green} 
+                        />
                       </div>
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}>
                         {pathInfo.path?.map((node, nodeIdx) => (
-                          <div key={nodeIdx} className="flex items-center">
-                            <span className={`px-2 py-1 text-xs rounded ${
-                              nodeIdx === 0 ? 'bg-red-500 text-white' :
-                              nodeIdx === pathInfo.path.length - 1 ? 'bg-purple-500 text-white' :
-                              'bg-gray-200 dark:bg-gray-600 text-gray-700 dark:text-gray-200'
-                            }`}>
+                          <div key={nodeIdx} style={{ display: "flex", alignItems: "center" }}>
+                            <span style={{ 
+                              padding: "2px 6px", 
+                              borderRadius: 4, 
+                              background: nodeIdx === 0 ? C.red+"22" : nodeIdx === pathInfo.path.length - 1 ? C.purple+"22" : C.dim+"22",
+                              color: nodeIdx === 0 ? C.red : nodeIdx === pathInfo.path.length - 1 ? C.purple : C.text,
+                              border: `1px solid ${nodeIdx === 0 ? C.red : nodeIdx === pathInfo.path.length - 1 ? C.purple : C.dim}44`
+                            }}>
                               {node}
                             </span>
-                            {nodeIdx < pathInfo.path.length - 1 && (
-                              <span className="text-gray-400 mx-1">→</span>
-                            )}
+                            {nodeIdx < pathInfo.path.length - 1 && <span style={{ color: C.dim, margin: "0 4px" }}>→</span>}
                           </div>
                         ))}
                       </div>
-                      {pathInfo.description && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">{pathInfo.description}</p>
-                      )}
+                      {pathInfo.description && <div style={{ color: C.muted, fontSize: 10, marginTop: 8, fontStyle: "italic" }}>{pathInfo.description}</div>}
                     </div>
                   ))}
                 </div>
 
-                {/* Blast Radius */}
                 {simulationResult.blast_radius && simulationResult.blast_radius.length > 0 && (
-                  <div className="mt-4">
-                    <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-                      Blast Radius ({simulationResult.blast_radius.length} assets)
-                    </h4>
-                    <div className="flex flex-wrap gap-1">
+                  <div>
+                    <div style={{ color: C.text, fontSize: 12, fontWeight: 600, marginBottom: 8, letterSpacing: 0.5 }}>
+                      BLAST RADIUS ({simulationResult.blast_radius.length} ASSETS)
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       {simulationResult.blast_radius.slice(0, 15).map((asset, idx) => (
-                        <span key={idx} className="px-2 py-1 text-xs bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 rounded">
+                        <span key={idx} style={{ padding: "2px 6px", background: C.orange+"15", border: `1px solid ${C.orange}33`, color: C.orange, borderRadius: 4, fontSize: 10, fontFamily: "'JetBrains Mono', monospace" }}>
                           {asset}
                         </span>
                       ))}
                       {simulationResult.blast_radius.length > 15 && (
-                        <span className="px-2 py-1 text-xs bg-gray-200 dark:bg-gray-600 text-gray-600 dark:text-gray-300 rounded">
-                          +{simulationResult.blast_radius.length - 15} more
+                        <span style={{ padding: "2px 6px", background: C.dim+"15", border: `1px solid ${C.dim}33`, color: C.dim, borderRadius: 4, fontSize: 10, fontFamily: "'JetBrains Mono', monospace" }}>
+                          +{simulationResult.blast_radius.length - 15} MORE
                         </span>
                       )}
                     </div>
@@ -236,161 +252,90 @@ export default function AttackSimulator() {
                 )}
               </div>
             ) : (
-              <div className="flex items-center justify-center h-full">
-                <div className="text-center">
-                  <Target className="w-16 h-16 text-gray-400 dark:text-gray-500 mx-auto mb-3" />
-                  <p className="text-gray-600 dark:text-white font-medium">
-                    Interactive Attack Graph
-                  </p>
-                  <p className="text-sm text-gray-500 dark:text-gray-300 mt-1">
-                    Click &quot;Start Simulation&quot; to visualize attack paths
-                  </p>
-                </div>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", color: C.dim }}>
+                <Target className="w-12 h-12 mb-3" style={{ opacity: 0.5 }} />
+                <div style={{ fontSize: 13, fontWeight: 600, letterSpacing: 1, color: C.muted }}>INTERACTIVE ATTACK GRAPH</div>
+                <div style={{ fontSize: 11, marginTop: 4 }}>Click Start Simulation to map potential vectors</div>
               </div>
             )}
           </div>
         </div>
 
-        {/* Impact Estimation */}
-        <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6 transition-colors">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-            Impact Estimation
-          </h3>
-          {simulationResult ? (
-            <div className="space-y-4">
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-700 dark:text-white font-medium">
-                    Risk Assessment
-                  </span>
-                  <span className="text-critical font-semibold">
-                    {simulationResult.risk_assessment || "HIGH"}
-                  </span>
+        {/* Right Stack */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
+            <div style={{ color: C.purple, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>IMPACT ESTIMATION</div>
+            {simulationResult ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
+                  <span style={{ color: C.muted, fontSize: 11 }}>Risk Assessment</span>
+                  <span style={{ color: C.red, fontSize: 13, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{simulationResult.risk_assessment || "CRITICAL"}</span>
                 </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-700 dark:text-white font-medium">
-                    Attack Paths Found
-                  </span>
-                  <span className="text-gray-900 dark:text-white font-semibold">
-                    {simulationResult.paths_found?.length || 0}
-                  </span>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
+                  <span style={{ color: C.muted, fontSize: 11 }}>Attack Paths</span>
+                  <span style={{ color: C.text, fontSize: 13, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{simulationResult.paths_found?.length || 0}</span>
                 </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-700 dark:text-white font-medium">
-                    Blast Radius
-                  </span>
-                  <span className="text-gray-900 dark:text-white font-semibold">
-                    {simulationResult.blast_radius?.length || 0} assets
-                  </span>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
+                  <span style={{ color: C.muted, fontSize: 11 }}>Blast Radius</span>
+                  <span style={{ color: C.text, fontSize: 13, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{simulationResult.blast_radius?.length || 0}</span>
                 </div>
-              </div>
-              {simulationResult.recommendations &&
-                simulationResult.recommendations.length > 0 && (
-                  <div>
-                    <div className="text-sm font-medium text-gray-700 dark:text-white mb-2">
-                      Recommendations:
-                    </div>
-                    <ul className="text-xs text-gray-600 dark:text-gray-300 space-y-1">
-                      {simulationResult.recommendations
-                        .slice(0, 3)
-                        .map((rec, idx) => (
-                          <li key={idx} className="flex items-start">
-                            <span className="text-primary mr-1">•</span>
-                            {rec}
-                          </li>
-                        ))}
+                {simulationResult.recommendations && simulationResult.recommendations.length > 0 && (
+                  <div style={{ marginTop: 4 }}>
+                    <div style={{ color: C.text, fontSize: 11, marginBottom: 4 }}>Recommendations:</div>
+                    <ul style={{ margin: 0, paddingLeft: 16, color: C.accent, fontSize: 10, lineHeight: 1.6 }}>
+                      {simulationResult.recommendations.slice(0, 3).map((rec, idx) => (
+                        <li key={idx} style={{ marginBottom: 4 }}>{rec}</li>
+                      ))}
                     </ul>
                   </div>
                 )}
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-700 dark:text-white font-medium">
-                    Business Impact
-                  </span>
-                  <span className="text-critical font-semibold">HIGH</span>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 4 }}>
+                    <span style={{ color: C.muted }}>Business Impact</span>
+                    <span style={{ color: C.red, fontWeight: 700 }}>HIGH</span>
+                  </div>
+                  <div style={{ width: "100%", background: C.surface, borderRadius: 4, height: 6, overflow: "hidden" }}>
+                    <div style={{ background: C.red, height: "100%", width: "85%" }} />
+                  </div>
                 </div>
-                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                  <div
-                    className="bg-critical h-2 rounded-full"
-                    style={{ width: "85%" }}
-                  ></div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
+                  <span style={{ color: C.muted }}>Financial Loss</span>
+                  <span style={{ color: C.text, fontWeight: 700 }}>$2.4M</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
+                  <span style={{ color: C.muted }}>Assets at Risk</span>
+                  <span style={{ color: C.text, fontWeight: 700 }}>{twinStats?.total_nodes || 47}</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
+                  <span style={{ color: C.muted }}>Recovery Time</span>
+                  <span style={{ color: C.text, fontWeight: 700 }}>72h</span>
                 </div>
               </div>
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-700 dark:text-white font-medium">
-                    Financial Loss
-                  </span>
-                  <span className="text-gray-900 dark:text-white font-semibold">
-                    $2.4M
-                  </span>
-                </div>
-                <div className="text-xs text-gray-600 dark:text-white">
-                  Estimated revenue impact
-                </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-700 dark:text-white font-medium">
-                    Assets at Risk
-                  </span>
-                  <span className="text-gray-900 dark:text-white font-semibold">
-                    {twinStats?.total_nodes || 47}
-                  </span>
-                </div>
-                <div className="text-xs text-gray-600 dark:text-white">
-                  Critical systems affected
-                </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-700 dark:text-white font-medium">
-                    Recovery Time
-                  </span>
-                  <span className="text-gray-900 dark:text-white font-semibold">
-                    72 hours
-                  </span>
-                </div>
-                <div className="text-xs text-gray-600 dark:text-white">
-                  Estimated downtime
-                </div>
-              </div>
-            </div>
-          )}
+            )}
+          </div>
+          <SimulationPanel />
         </div>
       </div>
 
-      {/* MITRE ATT&CK Mapping */}
-      <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6 transition-colors">
-        <div className="flex items-center space-x-2 mb-4">
-          <Zap className="w-5 h-5 text-primary" />
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
-            MITRE ATT&CK Tactics
-          </h3>
+      {/* MITRE Bottom */}
+      <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
+        <div style={{ color: C.orange, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12, display: "flex", alignItems: "center", gap: 8 }}>
+            <Zap className="w-4 h-4" /> MITRE ATT&CK TACTICS
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 12 }}>
           {mitrePhases.map((phase) => (
-            <div
-              key={phase.id}
-              className={`p-4 rounded-md border-2 transition-all cursor-pointer ${
-                phase.active
-                  ? "border-primary bg-blue-50 dark:bg-blue-900/30"
-                  : "border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600"
-              }`}
-            >
-              <div className="text-sm font-semibold text-gray-900 dark:text-white mb-1">
-                {phase.name}
-              </div>
-              <div className="text-xs text-gray-600 dark:text-white">
-                {phase.techniques} techniques
-              </div>
+            <div key={phase.id} style={{ 
+              background: phase.active ? C.accent+"11" : C.surface, 
+              border: `1px solid ${phase.active ? C.accent+"55" : C.border2}`, 
+              borderRadius: 6, 
+              padding: "10px",
+              boxShadow: phase.active ? `0 0 10px ${C.accent}22` : "none"
+            }}>
+              <div style={{ color: phase.active ? C.accent : C.text, fontSize: 11, fontWeight: 600, marginBottom: 4 }}>{phase.name}</div>
+              <div style={{ color: C.dim, fontSize: 10 }}>{phase.techniques} TTPs</div>
             </div>
           ))}
         </div>
