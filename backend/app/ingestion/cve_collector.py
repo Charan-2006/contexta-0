@@ -36,7 +36,7 @@ class CVECollector:
     async def _get_client(self) -> httpx.AsyncClient:
         """Get or create HTTP client."""
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=60.0)
+            self._client = httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=2.0))
         return self._client
     
     async def close(self):
