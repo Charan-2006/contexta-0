@@ -27,6 +27,8 @@ from app.models.cve import CVE
 from app.models.risk import Risk, RiskScore, RiskStatus
 from app.models.incident import Incident, IncidentSeverity, IncidentStatus
 from app.models.playbook import Playbook
+from app.models.user import User, UserRole
+from app.auth.password import hash_password
 from app.services.playbook_service import PlaybookService
 from app.ledger.chain import get_ledger, LedgerEventTypes
 from app.services.gemini_service import gemini_service, GeminiServiceError
@@ -877,6 +879,49 @@ class DatabaseSeeder:
         
         await self.db.flush()
     
+    async def seed_users(self) -> List[User]:
+        """Seed demo and admin users if they do not exist."""
+        from app.models.user import User, UserRole
+        from app.auth.password import hash_password
+        
+        users_to_seed = [
+            {
+                "email": "demo-user@contexta.io",
+                "username": "demouser",
+                "password": "demo12345",
+                "full_name": "Demo SOC Analyst",
+                "role": UserRole.ANALYST,
+            },
+            {
+                "email": "admin@contexta.io",
+                "username": "admin",
+                "password": "admin12345",
+                "full_name": "System Administrator",
+                "role": UserRole.ADMIN,
+            }
+        ]
+        
+        seeded_users = []
+        for u in users_to_seed:
+            existing = await self.db.scalar(select(User).where(User.email == u["email"]))
+            if not existing:
+                user = User(
+                    email=u["email"],
+                    username=u["username"],
+                    hashed_password=hash_password(u["password"]),
+                    full_name=u["full_name"],
+                    role=u["role"],
+                    is_active=True,
+                    is_verified=True,
+                )
+                self.db.add(user)
+                seeded_users.append(user)
+            else:
+                seeded_users.append(existing)
+        
+        await self.db.flush()
+        return seeded_users
+
     async def seed_playbooks(self) -> List[Playbook]:
         """Seed default playbooks."""
         ps = PlaybookService(self.db)

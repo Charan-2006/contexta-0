@@ -28,7 +28,7 @@ function IncidentAnalysisContent() {
               className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:focus:border-sky-500 dark:focus:ring-sky-900/40"
             />
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Calls <span className="font-mono">POST /api/v1/incidents/{`{id}`}/analyze</span>
+              Calls <span className="font-mono">POST /api/agents/analyze</span>
             </div>
           </div>
         </div>

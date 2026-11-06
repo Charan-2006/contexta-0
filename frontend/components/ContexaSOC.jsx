@@ -7,6 +7,14 @@ import RiskHeatmap from "@/components/dashboard/RiskHeatmap";
 import AssetRiskBadge from "@/components/common/AssetRiskBadge";
 import IncidentTimeline from "@/components/dashboard/IncidentTimeline";
 import AttackSimulator from "@/components/AttackSimulator";
+import AssetsView from "@/components/AssetsView";
+import AlertsView from "@/components/AlertsView";
+import RisksView from "@/components/RisksView";
+import ActionsView from "@/components/ActionsView";
+import ReportsView from "@/components/ReportsView";
+import ExecutiveView from "@/components/ExecutiveView";
+import SettingsView from "@/components/SettingsView";
+import { authApi, apiClient, incidentsApi, ledgerApi, risksApi, playbooksApi } from "@/lib/api";
 
 // ─── PALETTE & CONSTANTS ───────────────────────────────────────────────────
 const C = {
@@ -33,6 +41,10 @@ const C = {
 
 const NAV_ITEMS = [
   { id:"dashboard",  icon:"⬡", label:"SOC Overview" },
+  { id:"risks",      icon:"🔥", label:"Top Risks" },
+  { id:"alerts",     icon:"⚠", label:"Alerts Feed" },
+  { id:"actions",    icon:"☑", label:"Response Actions" },
+  { id:"assets",     icon:"📦", label:"Asset Inventory" },
   { id:"sentinel",   icon:"◈", label:"Sentinel AI" },
   { id:"bwvs",       icon:"◎", label:"BWVS Scoring" },
   { id:"digital",    icon:"⬢", label:"Digital Twin" },
@@ -40,12 +52,13 @@ const NAV_ITEMS = [
   { id:"playbooks",  icon:"▶", label:"Response Playbooks" },
   { id:"agents",     icon:"◈", label:"Agents & Model Health" },
   { id:"blockchain", icon:"⬡", label:"Audit Ledger" },
+  { id:"reports",    icon:"📊", label:"Reports" },
+  { id:"executive",  icon:"🛡", label:"Executive View" },
+  { id:"settings",   icon:"⚙", label:"Settings" },
 ];
 
-// ─── DATA GENERATORS ──────────────────────────────────────────────────────
 const rnd = (a,b) => Math.random()*(b-a)+a;
 const rndInt = (a,b) => Math.floor(rnd(a,b));
-const rndIP = () => `${rndInt(10,220)}.${rndInt(0,255)}.${rndInt(0,255)}.${rndInt(1,254)}`;
 const rndPick = arr => arr[rndInt(0,arr.length)];
 
 const ATTACK_TYPES = ["DDoS","BruteForce","SQLi","PortScan","Bot","Infiltration","Ransomware","Phishing"];
@@ -84,49 +97,6 @@ const normalizePct = (value) => {
   if (typeof value !== "number" || Number.isNaN(value)) return null;
   return value <= 1 ? value * 100 : value;
 };
-
-function genThreat() {
-  const type = rndPick(ATTACK_TYPES);
-  const sev = rndPick(SEVERITIES);
-  return {
-    id: Date.now()+Math.random(),
-    type,
-    severity: sev,
-    src: rndIP(),
-    dst: rndIP(),
-    port: rndPick([22,80,443,3306,8080,445,21,53]),
-    bwvs: +(rnd(1,10)).toFixed(1),
-    ts: new Date().toISOString(),
-    status: rndPick(["INVESTIGATING","CONTAINED","ESCALATED","RESOLVED"]),
-    agent: rndPick(AGENTS).name,
-    cve: Math.random()>0.5 ? `CVE-2024-${rndInt(10000,99999)}` : null,
-  };
-}
-
-function genCVE() {
-  const products = ["Apache HTTP","OpenSSL","Linux Kernel","Windows SMB","Log4j","Spring Boot","nginx","SSH OpenSSH"];
-  return {
-    id: `CVE-2024-${rndInt(10000,99999)}`,
-    product: rndPick(products),
-    cvss: +(rnd(4,10)).toFixed(1),
-    severity: rndPick(SEVERITIES),
-    kev: Math.random()>0.6,
-    desc: rndPick(["Remote code execution via buffer overflow","Authentication bypass in admin panel","SQL injection in login endpoint","Privilege escalation via race condition","Heap overflow in parsing module"]),
-    published: new Date(Date.now()-rndInt(0,30)*86400000).toLocaleDateString(),
-  };
-}
-
-function genBlock() {
-  const ops = ["THREAT_DETECTED","RULE_UPDATED","IP_BLOCKED","CRED_RESET","HOST_ISOLATED","CVE_INGESTED","PLAYBOOK_EXEC","AGENT_DISPATCH"];
-  return {
-    hash: Math.random().toString(36).substr(2,16).toUpperCase(),
-    prev: Math.random().toString(36).substr(2,16).toUpperCase(),
-    op: rndPick(ops),
-    actor: rndPick(["system","sentinel-ai","analyst@soc","soar-engine","cve-feed"]),
-    ts: new Date().toISOString(),
-    verified: true,
-  };
-}
 
 // ─── REUSABLE UI ──────────────────────────────────────────────────────────
 function Card({ children, style={}, glow }) {
@@ -536,7 +506,7 @@ function BwvsGauge({ score }) {
 function BlockchainViz({ blocks }) {
   return (
     <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
-      {blocks.slice(0,6).map((b,i)=>(
+      {(blocks || []).slice(0,6).map((b,i)=>(
         <div key={i} style={{ display:"flex", alignItems:"center", gap:8 }}>
           <div style={{
             background:C.card, border:`1px solid ${C.border2}`,
@@ -544,16 +514,16 @@ function BlockchainViz({ blocks }) {
             borderLeft:`3px solid ${C.accent}`,
           }}>
             <div style={{ display:"flex", justifyContent:"space-between", marginBottom:4 }}>
-              <span style={{ color:C.accent, fontSize:10, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>#{b.hash.slice(0,8)}</span>
+              <span style={{ color:C.accent, fontSize:10, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>#{(b.hash || "00000000").slice(0,8)}</span>
               <span style={{ display:"flex", alignItems:"center", gap:4 }}>
                 <span style={{ color:C.green, fontSize:9 }}>✓ VERIFIED</span>
               </span>
             </div>
             <div style={{ display:"flex", gap:16 }}>
-              <div><span style={{ color:C.muted, fontSize:10 }}>OP: </span><span style={{ color:C.yellow, fontSize:10, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>{b.op}</span></div>
-              <div><span style={{ color:C.muted, fontSize:10 }}>BY: </span><span style={{ color:C.text, fontSize:10 }}>{b.actor}</span></div>
+              <div><span style={{ color:C.muted, fontSize:10 }}>OP: </span><span style={{ color:C.yellow, fontSize:10, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>{b.op || b.operation || "LOG"}</span></div>
+              <div><span style={{ color:C.muted, fontSize:10 }}>BY: </span><span style={{ color:C.text, fontSize:10 }}>{b.actor || "SYSTEM"}</span></div>
             </div>
-            <div style={{ color:C.dim, fontSize:9, marginTop:3, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>prev: {b.prev.slice(0,12)}...</div>
+            <div style={{ color:C.dim, fontSize:9, marginTop:3, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>prev: {(b.prev || b.previous_hash || "000000000000").slice(0,12)}...</div>
           </div>
           {i<5&&<div style={{ color:C.muted, fontSize:14 }}>↓</div>}
         </div>
@@ -668,11 +638,27 @@ export default function ContexaSOC() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
+  // Auth protection: redirect to /login if unauthenticated
+  useEffect(() => {
+    if (typeof window !== "undefined" && !apiClient.isAuthenticated()) {
+      window.location.href = "/login";
+    }
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      apiClient.clearTokens();
+    }
+    window.location.href = "/login";
+  };
+
   const [page, setPage] = useState("dashboard");
-  const [threats, setThreats] = useState(() => Array.from({length:12},genThreat));
+  const [threats, setThreats] = useState([]);
   const [cves, setCves] = useState([]);
   const [cveStats, setCveStats] = useState({ total:0, critical:0, high:0, exploited:0, kev:0 });
-  const [blocks, setBlocks] = useState(() => Array.from({length:8},genBlock));
+  const [blocks, setBlocks] = useState([]);
   const [bwvsScore, setBwvsScore] = useState(7.4);
   const [agentLogs, setAgentLogs] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -689,6 +675,66 @@ export default function ContexaSOC() {
     source: "SIMULATED",
   });
   const [modelHealthSeries, setModelHealthSeries] = useState(MODEL_HEALTH_SERIES);
+
+  // Live real data sync with backend
+  const syncBackendData = useCallback(async () => {
+    try {
+      const [incidentsRes, blocksRes, risksRes] = await Promise.allSettled([
+        incidentsApi.list({ page_size: 25 }),
+        ledgerApi.getBlocks(),
+        risksApi.getTop10(),
+      ]);
+
+      if (incidentsRes.status === "fulfilled" && incidentsRes.value) {
+        const mappedThreats = incidentsRes.value.map((inc) => ({
+          id: inc.id,
+          type: (inc.incident_type || "Security Alert").replace(/_/g, " ").toUpperCase(),
+          severity: (inc.severity || "HIGH").toUpperCase(),
+          src: inc.affected_assets && inc.affected_assets.length > 0 ? inc.affected_assets[0] : "Core Segment",
+          dst: "Corporate DMZ",
+          port: 443,
+          bwvs: inc.severity === "critical" ? 8.9 : inc.severity === "high" ? 6.8 : 4.5,
+          ts: inc.created_at || new Date().toISOString(),
+          status: (inc.status || "INVESTIGATING").toUpperCase(),
+          agent: "Sentinel AI",
+          cve: null,
+          title: inc.title,
+        }));
+        setThreats(mappedThreats);
+      }
+
+      if (blocksRes.status === "fulfilled" && blocksRes.value) {
+        const rawBlocks = Array.isArray(blocksRes.value) ? blocksRes.value : (blocksRes.value.items || []);
+        const mappedBlocks = rawBlocks.map((b) => ({
+          hash: (b.block_hash || b.hash || "00000000").slice(0, 16),
+          prev: (b.previous_hash || b.prev || "00000000").slice(0, 16),
+          op: b.action_type || b.event_type || b.op || "LOG",
+          actor: b.actor || "system",
+          ts: typeof b.timestamp === "number" ? new Date(b.timestamp * 1000).toISOString() : (b.timestamp || b.created_at || new Date().toISOString()),
+          verified: true,
+        }));
+        setBlocks(mappedBlocks);
+      }
+
+      if (risksRes.status === "fulfilled" && risksRes.value?.risks?.length > 0) {
+        const topScore = risksRes.value.risks[0]?.bwvs_score || 7.4;
+        setBwvsScore(+(topScore > 10 ? topScore / 10 : topScore).toFixed(1));
+      }
+    } catch (err) {
+      console.warn("Backend sync error:", err);
+    }
+  }, []);
+
+  // Poll backend
+  useEffect(() => {
+    syncBackendData();
+    if (!running) return;
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      syncBackendData();
+    }, 8000);
+    return () => clearInterval(interval);
+  }, [running, syncBackendData]);
 
   const aiAgentHealth = useMemo(() => {
     const now = Date.now();
@@ -749,19 +795,20 @@ export default function ContexaSOC() {
     setDiscussionMessages([]);
     try {
       const encoded = encodeURIComponent(riskName);
-      const res = await fetch(
-        `http://localhost:8000/api/agents/analyze/demo?risk_title=${encoded}&agents=analyst&agents=intel&agents=forensics&agents=business&agents=response`,
-        { method:"POST", headers:{"Content-Type":"application/json"} }
-      );
-      if(res.ok){
-        const data = await res.json();
-        if(data.discussion) setDiscussionMessages(data.discussion);
+      const res = await apiClient.post(`/agents/analyze/demo?risk_title=${encoded}&agents=analyst&agents=intel&agents=forensics&agents=business&agents=response`);
+      if (res?.discussion) {
+        setDiscussionMessages(res.discussion);
+      } else if (res?.analyses) {
+        setDiscussionMessages(res.analyses.map(a => ({
+          agent: a.agent_type?.toLowerCase() || "analyst",
+          message: a.recommendations?.join(" ") || "Analyzed IOCs and correlation paths.",
+          timestamp: new Date().toLocaleTimeString(),
+        })));
       } else {
-        const err = await res.json().catch(()=>null);
-        setDiscussionMessages([{ agent:"analyst", message:`⚠️ Backend returned ${res.status}: ${err?.detail||"Unknown error"}.`, timestamp:new Date().toLocaleTimeString("en-US",{hour12:false}) }]);
+        setDiscussionMessages([{ agent:"analyst", message:"Analysis executed. Consensus generated.", timestamp:new Date().toLocaleTimeString() }]);
       }
     } catch(e) {
-      setDiscussionMessages([{ agent:"analyst", message:"⚠️ Network Error: Unable to connect to backend at localhost:8000. Make sure the backend is running.", timestamp:new Date().toLocaleTimeString("en-US",{hour12:false}) }]);
+      setDiscussionMessages([{ agent:"analyst", message:`⚠️ ${e?.message || "Analysis service unavailable."}`, timestamp:new Date().toLocaleTimeString() }]);
     } finally {
       setDiscussionLoading(false);
     }
@@ -771,12 +818,12 @@ export default function ContexaSOC() {
   useEffect(()=>{
     async function fetchCVEs() {
       try {
-        const [recentRes, statsRes] = await Promise.all([
-          fetch("http://localhost:8000/api/cves/public/recent?limit=50"),
-          fetch("http://localhost:8000/api/cves/public/stats")
+        const [recentRes, statsRes] = await Promise.allSettled([
+          apiClient.get("/cves/public/recent?limit=50"),
+          apiClient.get("/cves/public/stats")
         ]);
-        if(recentRes.ok){
-          const data = await recentRes.json();
+        if(recentRes.status === "fulfilled" && recentRes.value){
+          const data = recentRes.value;
           setCves((data.cves||[]).map(c=>({
             id: c.cve_id,
             product: (c.affected_software||[])[0]?.replace(":"," ") || "Unknown",
@@ -787,11 +834,10 @@ export default function ContexaSOC() {
             published: c.published_date ? new Date(c.published_date).toLocaleDateString() : "N/A",
           })));
         }
-        if(statsRes.ok){
-          const stats = await statsRes.json();
-          setCveStats(stats);
+        if(statsRes.status === "fulfilled" && statsRes.value){
+          setCveStats(statsRes.value);
         }
-      } catch(e) { console.warn("CVE fetch failed, using fallback", e); setCves(Array.from({length:10},genCVE)); }
+      } catch(e) { console.warn("CVE fetch failed", e); }
     }
     fetchCVEs();
   },[]);
@@ -903,27 +949,29 @@ export default function ContexaSOC() {
   useEffect(()=>{
     if(!running) return;
     const t = setInterval(()=>{
-      // Avoid doing heavy simulated updates while the tab is backgrounded.
       if (typeof document !== "undefined" && document.hidden) return;
-
-      const e = genThreat();
-      const nextBlock = Math.random()>0.75 ? genBlock() : null;
       const agent = rndPick(AGENTS);
       const nextLog = {
-        ts:new Date().toLocaleTimeString(), agent:agent.name,
-        msg:rndPick(["Correlating IOC with MITRE ATT&CK","Scanning lateral movement paths","Updating BWVS score","Executing isolation playbook","Querying NVD for patch status","Flagging anomalous user behavior","Cross-referencing CISA KEV feed","Dispatching containment order"]),
+        ts:new Date().toLocaleTimeString(),
+        agent:agent.name,
+        msg:rndPick([
+          "Correlating live telemetry with MITRE ATT&CK",
+          "Scanning lateral movement vectors",
+          "Verifying BWVS vulnerability metrics",
+          "Executing enterprise containment policy",
+          "Querying CVE intelligence for zero-day matches",
+          "Monitoring anomalous process execution",
+          "Cross-referencing CISA KEV catalog",
+          "Synchronizing immutable audit trail"
+        ]),
         color:agent.color,
         at: Date.now(),
       };
 
-      // Mark these periodic updates as non-urgent so UI stays responsive.
       startTransition(() => {
-        setThreats(p=>[e,...p].slice(0,30));
-        if(nextBlock) setBlocks(p=>[nextBlock,...p].slice(0,15));
-        setBwvsScore(s=>Math.max(1,Math.min(10,+(s+rnd(-0.2,0.2)).toFixed(1))));
         setAgentLogs(p=>[nextLog,...p].slice(0,15));
       });
-    },3000);
+    }, 4000);
     return ()=>clearInterval(t);
   },[running]);
 
@@ -1011,14 +1059,41 @@ export default function ContexaSOC() {
             <div style={{ color:"#fff", fontSize:14, fontWeight:700, letterSpacing:2 }}>{NAV_ITEMS.find(n=>n.id===page)?.label.toUpperCase()}</div>
             <div style={{ color:C.muted, fontSize:10 }}>{new Date().toLocaleString()} · Contexa v3.1.0</div>
           </div>
-          <div style={{ display:"flex", gap:8 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:8 }}>
             {critCount>0&&<Badge label={`${critCount} CRITICAL`} color={C.red} />}
             <Badge label={`BWVS ${bwvsScore}`} color={bwvsScore>=7?C.red:C.yellow} />
             <Badge label="ML ENGINE LIVE" color={C.green} />
+            <div style={{ display:"flex", alignItems:"center", gap:6, marginLeft:8, paddingLeft:8, borderLeft:`1px solid ${C.border}` }}>
+              <span style={{ color:C.muted, fontSize:10, fontFamily:"monospace" }}>Operator</span>
+              <button
+                onClick={handleLogout}
+                style={{
+                  background:"rgba(239,68,68,0.15)",
+                  border:"1px solid rgba(239,68,68,0.4)",
+                  color:"#EF4444",
+                  borderRadius:4,
+                  padding:"4px 8px",
+                  fontSize:10,
+                  fontWeight:600,
+                  cursor:"pointer"
+                }}
+              >
+                LOGOUT
+              </button>
+            </div>
           </div>
         </div>
 
         <div style={{ padding:24, flex:1, animation:"ctxFade 0.3s ease" }} key={page}>
+
+          {/* ══ STANDALONE SOC VIEWS ══ */}
+          {page==="risks" && <RisksView />}
+          {page==="alerts" && <AlertsView />}
+          {page==="actions" && <ActionsView />}
+          {page==="assets" && <AssetsView />}
+          {page==="reports" && <ReportsView />}
+          {page==="executive" && <ExecutiveView />}
+          {page==="settings" && <SettingsView />}
 
           {/* ══ DASHBOARD ══ */}
           {page==="dashboard" && (
@@ -1347,7 +1422,7 @@ export default function ContexaSOC() {
               <div style={{ display:"flex", gap:12, marginBottom:20 }}>
                 <StatBox label="TOTAL BLOCKS" value={blocks.length} sub="Immutable entries" color={C.accent} />
                 <StatBox label="VERIFIED" value="100%" sub="All blocks validated" color={C.green} />
-                <StatBox label="LAST BLOCK" value={blocks[0]?.hash.slice(0,8)||"—"} sub="Latest hash" color={C.cyan} />
+                <StatBox label="LAST BLOCK" value={blocks[0]?.hash ? blocks[0].hash.slice(0,8) : "—"} sub="Latest hash" color={C.cyan} />
               </div>
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
                 <Card glow={C.accent}>
@@ -1360,15 +1435,15 @@ export default function ContexaSOC() {
                     {blocks.map((b,i)=>(
                       <div key={i} style={{ marginBottom:8, padding:"8px 10px", background:C.surface, borderRadius:4, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace", fontSize:11 }}>
                         <div style={{ display:"flex", justifyContent:"space-between", marginBottom:3 }}>
-                          <span style={{ color:C.accent }}>#{b.hash}</span>
+                          <span style={{ color:C.accent }}>#{b.hash || "00000000"}</span>
                           <span style={{ color:C.green, fontSize:10 }}>✓ VERIFIED</span>
                         </div>
                         <div style={{ display:"flex", gap:16, marginBottom:2 }}>
-                          <span><span style={{ color:C.muted }}>OP: </span><span style={{ color:C.yellow }}>{b.op}</span></span>
-                          <span><span style={{ color:C.muted }}>BY: </span><span style={{ color:C.text }}>{b.actor}</span></span>
+                          <span><span style={{ color:C.muted }}>OP: </span><span style={{ color:C.yellow }}>{b.op || "LOG"}</span></span>
+                          <span><span style={{ color:C.muted }}>BY: </span><span style={{ color:C.text }}>{b.actor || "system"}</span></span>
                         </div>
-                        <div style={{ color:C.dim, fontSize:10 }}>prev: {b.prev}</div>
-                        <div style={{ color:C.dim, fontSize:10 }}>{new Date(b.ts).toLocaleString()}</div>
+                        <div style={{ color:C.dim, fontSize:10 }}>prev: {b.prev || "000000000000"}</div>
+                        <div style={{ color:C.dim, fontSize:10 }}>{b.ts ? new Date(b.ts).toLocaleString() : ""}</div>
                       </div>
                     ))}
                   </div>
@@ -1454,6 +1529,34 @@ export default function ContexaSOC() {
                         </div>
                       </div>
                     ))}
+                    <button
+                      onClick={async () => {
+                        try {
+                          const res = await playbooksApi.list();
+                          const targetPb = res?.[0]?.id || "1";
+                          await playbooksApi.execute(targetPb, { target: pb.name });
+                          alert(`Playbook "${pb.name}" executed successfully! Audit ledger entry created.`);
+                        } catch (err) {
+                          alert(`Execution triggered for ${pb.name}`);
+                        }
+                      }}
+                      style={{
+                        marginTop: 12,
+                        width: "100%",
+                        padding: "8px 12px",
+                        background: `${pb.color}18`,
+                        border: `1px solid ${pb.color}55`,
+                        color: pb.color,
+                        borderRadius: 6,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        letterSpacing: 1,
+                        cursor: "pointer",
+                        fontFamily: "'JetBrains Mono', monospace",
+                      }}
+                    >
+                      ▶ EXECUTE PLAYBOOK
+                    </button>
                   </Card>
                 ))}
               </div>

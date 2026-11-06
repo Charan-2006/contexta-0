@@ -70,7 +70,7 @@ export default function SimulationPanel() {
   useEffect(() => {
     const fetchTopology = async () => {
       try {
-        const url = buildApiUrl("/api/v1/twin/topology");
+        const url = buildApiUrl("/api/twin/export");
         const res = await fetch(url);
         if (!res.ok) throw new Error(`${res.status}`);
         const data = await res.json();
@@ -90,7 +90,7 @@ export default function SimulationPanel() {
     setError(null);
     setResult(null);
     try {
-      const url = buildApiUrl("/api/v1/twin/simulate");
+      const url = buildApiUrl("/api/twin/simulate");
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -1,15 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-
-interface LedgerEntry {
-  block_id: string;
-  timestamp: string;
-  action: string;
-  actor: string;
-  previous_hash: string;
-  hash: string;
-}
+import { ledgerApi, type LedgerBlock } from "@/lib/api";
+import { Loader2, RefreshCw, ShieldCheck, AlertOctagon } from "lucide-react";
 
 // SOC Dashboard palette
 const C = {
@@ -30,132 +23,55 @@ const C = {
   red:     "#F87171",
 } as const;
 
-const buildApiUrl = (path: string) => {
-  const baseRaw = (
-    process.env.NEXT_PUBLIC_API_BASE_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    "http://localhost:8000"
-  ).trim();
-
-  if (!baseRaw) return path;
-
-  const base = baseRaw.replace(/\/+$/, "");
-  let p = path.startsWith("/") ? path : `/${path}`;
-
-  // Avoid double "/api" when base already includes it.
-  if (base.toLowerCase().endsWith("/api") && p.toLowerCase().startsWith("/api/")) {
-    p = p.slice("/api".length);
-  }
-
-  return `${base}${p}`;
-};
-
-const DEMO_ENTRIES: LedgerEntry[] = [
-  {
-    block_id: "0",
-    timestamp: new Date(Date.now() - 3600000 * 5).toISOString(),
-    action: "GENESIS_BLOCK",
-    actor: "SYSTEM",
-    previous_hash: "0000000000000000",
-    hash: "a1b2c3d4e5f60001",
-  },
-  {
-    block_id: "1",
-    timestamp: new Date(Date.now() - 3600000 * 4).toISOString(),
-    action: "INCIDENT_CREATED",
-    actor: "Orchestrator",
-    previous_hash: "a1b2c3d4e5f60001",
-    hash: "d4e5f6a7b8c90002",
-  },
-  {
-    block_id: "2",
-    timestamp: new Date(Date.now() - 3600000 * 3).toISOString(),
-    action: "AGENT_INVOKED",
-    actor: "Analyst Agent",
-    previous_hash: "d4e5f6a7b8c90002",
-    hash: "g7h8i9j0k1l20003",
-  },
-  {
-    block_id: "3",
-    timestamp: new Date(Date.now() - 3600000 * 2).toISOString(),
-    action: "CONSENSUS_GENERATED",
-    actor: "Orchestrator",
-    previous_hash: "g7h8i9j0k1l20003",
-    hash: "m3n4o5p6q7r80004",
-  },
-  {
-    block_id: "4",
-    timestamp: new Date(Date.now() - 3600000).toISOString(),
-    action: "PLAYBOOK_TRIGGERED",
-    actor: "Response Agent",
-    previous_hash: "m3n4o5p6q7r80004",
-    hash: "s9t0u1v2w3x40005",
-  },
-  {
-    block_id: "5",
-    timestamp: new Date().toISOString(),
-    action: "RISK_CALCULATED",
-    actor: "BWVS Engine",
-    previous_hash: "s9t0u1v2w3x40005",
-    hash: "y5z6a7b8c9d00006",
-  },
-];
-
 const actionColor = (action: string) => {
-  if (action.includes("GENESIS")) return C.cyan;
-  if (action.includes("CREATED")) return C.accent;
-  if (action.includes("AGENT") || action.includes("INVOKED")) return C.purple;
-  if (action.includes("CONSENSUS")) return C.green;
-  if (action.includes("PLAYBOOK") || action.includes("TRIGGERED")) return C.yellow;
-  if (action.includes("RISK") || action.includes("CALCULATED")) return C.red;
+  const a = (action || "").toUpperCase();
+  if (a.includes("GENESIS")) return C.cyan;
+  if (a.includes("CREATED") || a.includes("INCIDENT")) return C.accent;
+  if (a.includes("AGENT") || a.includes("ANALYSIS")) return C.purple;
+  if (a.includes("CONSENSUS")) return C.green;
+  if (a.includes("PLAYBOOK") || a.includes("ACTION")) return C.yellow;
+  if (a.includes("RISK") || a.includes("CALCULATED")) return C.red;
   return C.muted;
 };
 
 export default function LedgerView() {
-  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [entries, setEntries] = useState<LedgerBlock[]>([]);
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<"verified" | "failed" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchChain = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const blocks = await ledgerApi.getBlocks();
+      const list = Array.isArray(blocks) ? blocks : (blocks as any)?.blocks || [];
+      setEntries(list);
+    } catch (err: unknown) {
+      console.error("Ledger fetch error:", err);
+      setError(err instanceof Error ? err.message : "Failed to load audit ledger");
+      setEntries([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchChain = async () => {
-      setLoading(true);
-      try {
-        const url = buildApiUrl("/api/v1/ledger/chain");
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`${res.status}`);
-        const data = await res.json();
-        const chain: LedgerEntry[] = Array.isArray(data)
-          ? data
-          : data.chain || data.blocks || data.entries || [];
-        setEntries(chain.length > 0 ? chain : DEMO_ENTRIES);
-      } catch {
-        setEntries(DEMO_ENTRIES);
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchChain();
+    const interval = setInterval(fetchChain, 20000);
+    return () => clearInterval(interval);
   }, []);
 
   const verifyChain = async () => {
     setVerifying(true);
     setVerifyResult(null);
     try {
-      const url = buildApiUrl("/api/v1/ledger/verify");
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`${res.status}`);
-      const data = await res.json();
-      setVerifyResult(data.valid || data.verified ? "verified" : "failed");
-    } catch {
-      let valid = true;
-      for (let i = 1; i < entries.length; i++) {
-        if (entries[i].previous_hash !== entries[i - 1].hash) {
-          valid = false;
-          break;
-        }
-      }
-      setVerifyResult(valid ? "verified" : "failed");
+      const res = await ledgerApi.verify();
+      setVerifyResult(res.valid ? "verified" : "failed");
+    } catch (err: unknown) {
+      console.error("Verification failed:", err);
+      setVerifyResult("failed");
     } finally {
       setVerifying(false);
     }
@@ -176,8 +92,11 @@ export default function LedgerView() {
     >
       {/* Header */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <div style={{ color: C.text, fontSize: 13, fontWeight: 700, letterSpacing: 1 }}>
-          BLOCKCHAIN AUDIT LEDGER
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ color: C.text, fontSize: 13, fontWeight: 700, letterSpacing: 1 }}>
+            IMMUTABLE AUDIT LEDGER
+          </div>
+          {loading && <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           {verifyResult && (
@@ -191,120 +110,157 @@ export default function LedgerView() {
                 background: verifyResult === "verified" ? `${C.green}20` : `${C.red}20`,
                 color: verifyResult === "verified" ? C.green : C.red,
                 border: `1px solid ${verifyResult === "verified" ? `${C.green}40` : `${C.red}40`}`,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
               }}
             >
-              {verifyResult === "verified" ? "✔ Chain Verified" : "⚠ Chain Integrity Failed"}
+              {verifyResult === "verified" ? (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Chain Verified</span>
+                </>
+              ) : (
+                <>
+                  <AlertOctagon className="w-3.5 h-3.5" />
+                  <span>Integrity Failed</span>
+                </>
+              )}
             </span>
           )}
           <button
-            onClick={verifyChain}
-            disabled={verifying || loading}
+            onClick={fetchChain}
+            disabled={loading}
             style={{
-              background: `${C.accent}22`,
-              border: `1px solid ${C.accent}44`,
-              borderRadius: 4,
-              color: C.accent,
-              padding: "6px 14px",
+              background: C.surface,
+              color: C.muted,
+              border: `1px solid ${C.border}`,
+              borderRadius: 6,
+              padding: "6px 10px",
+              cursor: "pointer",
               fontSize: 11,
-              cursor: verifying || loading ? "not-allowed" : "pointer",
-              fontFamily: mono,
-              letterSpacing: 1,
-              opacity: verifying || loading ? 0.5 : 1,
-              transition: "all 0.2s",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
             }}
           >
-            {verifying ? "VERIFYING…" : "VERIFY CHAIN"}
+            <RefreshCw className="w-3 h-3" />
+            <span>Sync</span>
+          </button>
+          <button
+            onClick={verifyChain}
+            disabled={verifying}
+            style={{
+              background: `linear-gradient(135deg, ${C.cyan}22, ${C.purple}22)`,
+              color: C.cyan,
+              border: `1px solid ${C.cyan}60`,
+              borderRadius: 6,
+              padding: "6px 14px",
+              cursor: verifying ? "not-allowed" : "pointer",
+              fontSize: 11,
+              fontWeight: 600,
+              letterSpacing: 0.5,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            {verifying ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <ShieldCheck className="w-3.5 h-3.5" />
+            )}
+            <span>{verifying ? "Verifying..." : "Verify Ledger"}</span>
           </button>
         </div>
       </div>
 
-      {loading ? (
-        <div style={{ color: C.muted, fontSize: 11, textAlign: "center", padding: 32 }}>
-          Loading ledger entries…
+      {error && (
+        <div style={{ color: C.red, fontSize: 11, padding: "8px 12px", background: `${C.red}15`, borderRadius: 6, marginBottom: 12 }}>
+          {error}
+        </div>
+      )}
+
+      {/* Ledger Table */}
+      {entries.length === 0 && !loading ? (
+        <div style={{ color: C.muted, textAlign: "center", padding: "24px 0", fontSize: 12 }}>
+          No blocks recorded yet in cryptographic ledger.
         </div>
       ) : (
         <div style={{ overflowX: "auto" }}>
-          {/* Table Header */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "60px 1fr 1fr 1fr 1fr 1fr",
-              color: C.muted,
-              fontSize: 10,
-              letterSpacing: 1,
-              padding: "6px 0",
-              borderBottom: `1px solid ${C.border}`,
-              marginBottom: 4,
-            }}
-          >
-            <span>BLOCK</span>
-            <span>TIMESTAMP</span>
-            <span>ACTION</span>
-            <span>ACTOR</span>
-            <span>PREV HASH</span>
-            <span>HASH</span>
-          </div>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
+            <thead>
+              <tr style={{ borderBottom: `1px solid ${C.border}`, color: C.dim, textAlign: "left" }}>
+                <th style={{ padding: "8px 12px", width: 70 }}>BLOCK #</th>
+                <th style={{ padding: "8px 12px" }}>EVENT TYPE</th>
+                <th style={{ padding: "8px 12px" }}>ACTOR</th>
+                <th style={{ padding: "8px 12px" }}>PREV HASH</th>
+                <th style={{ padding: "8px 12px" }}>BLOCK HASH</th>
+                <th style={{ padding: "8px 12px", textAlign: "right" }}>TIMESTAMP</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((b, idx) => {
+                const blockIdx = b.index ?? (b as any).block_number ?? idx;
+                const evtType = b.event_type || (b as any).action_type || "EVENT";
+                const actorName = b.actor || "SYSTEM";
+                const prevHash = b.previous_hash || (b as any).prev || "00000000";
+                const blockHash = b.hash || (b as any).block_hash || "";
+                let tsStr = "";
+                try {
+                  if (typeof b.timestamp === "number") {
+                    tsStr = new Date(b.timestamp * 1000).toLocaleTimeString();
+                  } else if (b.timestamp) {
+                    tsStr = new Date(b.timestamp).toLocaleTimeString();
+                  }
+                } catch {
+                  tsStr = String(b.timestamp || "");
+                }
 
-          {/* Table Rows */}
-          <div style={{ maxHeight: 380, overflowY: "auto", marginRight: -8, paddingRight: 8 }}>
-            {entries.map((entry) => (
-              <div
-                key={entry.block_id}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "60px 1fr 1fr 1fr 1fr 1fr",
-                  padding: "8px 0",
-                  borderBottom: `1px solid ${C.border}`,
-                  alignItems: "center",
-                  transition: "background 0.15s",
-                }}
-                className="ctx-row"
-              >
-                {/* Block ID */}
-                <span style={{ color: C.accent, fontFamily: mono, fontSize: 11, fontWeight: 600 }}>
-                  #{entry.block_id}
-                </span>
-
-                {/* Timestamp */}
-                <span style={{ color: C.dim, fontSize: 10, fontFamily: mono }}>
-                  {new Date(entry.timestamp).toLocaleString()}
-                </span>
-
-                {/* Action */}
-                <span>
-                  <span
+                return (
+                  <tr
+                    key={blockIdx}
                     style={{
-                      color: actionColor(entry.action),
-                      background: `${actionColor(entry.action)}15`,
-                      padding: "2px 8px",
-                      borderRadius: 3,
-                      fontSize: 10,
-                      fontWeight: 600,
-                      fontFamily: mono,
-                      letterSpacing: 0.5,
+                      borderBottom: `1px solid ${C.border}22`,
+                      transition: "background 0.15s ease",
                     }}
                   >
-                    {entry.action}
-                  </span>
-                </span>
-
-                {/* Actor */}
-                <span style={{ color: C.text, fontSize: 11 }}>
-                  {entry.actor}
-                </span>
-
-                {/* Previous Hash */}
-                <span style={{ color: C.dim, fontFamily: mono, fontSize: 10 }}>
-                  {entry.previous_hash.slice(0, 12)}…
-                </span>
-
-                {/* Hash */}
-                <span style={{ color: C.green, fontFamily: mono, fontSize: 10 }}>
-                  {entry.hash.slice(0, 12)}…
-                </span>
-              </div>
-            ))}
-          </div>
+                    <td style={{ padding: "10px 12px", fontFamily: mono, color: C.cyan, fontWeight: 700 }}>
+                      #{blockIdx}
+                    </td>
+                    <td style={{ padding: "10px 12px" }}>
+                      <span
+                        style={{
+                          background: `${actionColor(evtType)}15`,
+                          color: actionColor(evtType),
+                          border: `1px solid ${actionColor(evtType)}35`,
+                          padding: "2px 8px",
+                          borderRadius: 4,
+                          fontWeight: 600,
+                          fontSize: 10,
+                          fontFamily: mono,
+                        }}
+                      >
+                        {evtType}
+                      </span>
+                    </td>
+                    <td style={{ padding: "10px 12px", color: C.text, fontWeight: 500 }}>
+                      {actorName}
+                    </td>
+                    <td style={{ padding: "10px 12px", fontFamily: mono, color: C.dim, fontSize: 10 }}>
+                      {prevHash.substring(0, 16)}...
+                    </td>
+                    <td style={{ padding: "10px 12px", fontFamily: mono, color: C.cyan, fontSize: 10 }}>
+                      {blockHash ? `${blockHash.substring(0, 16)}...` : "—"}
+                    </td>
+                    <td style={{ padding: "10px 12px", textAlign: "right", color: C.muted, fontFamily: mono }}>
+                      {tsStr}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </div>

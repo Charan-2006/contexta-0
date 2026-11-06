@@ -50,7 +50,7 @@ export const IncidentTimeline: React.FC<IncidentTimelineProps> = ({ incidentId }
       setIsLoading(true);
       setError(null);
       try {
-        const url = buildApiUrl(`/api/v1/incidents/${incidentId}/timeline`);
+        const url = buildApiUrl(`/api/incidents/${incidentId}/timeline`);
         const res = await fetch(url);
         if (!res.ok) {
           throw new Error(`Failed to fetch timeline: ${res.status}`);

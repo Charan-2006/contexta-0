@@ -825,7 +825,11 @@ export const ledgerApi = {
   },
 
   getBlocks: async (): Promise<LedgerBlock[]> => {
-    return apiClient.get<LedgerBlock[]>("/ledger/blocks");
+    const res = await apiClient.get<any>("/ledger/blocks");
+    if (Array.isArray(res)) return res;
+    if (res && Array.isArray(res.blocks)) return res.blocks;
+    if (res && Array.isArray(res.items)) return res.items;
+    return [];
   },
 
   getBlock: async (index: number): Promise<LedgerBlock> => {

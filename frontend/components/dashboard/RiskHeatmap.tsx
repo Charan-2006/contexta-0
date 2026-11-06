@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { risksApi } from "@/lib/api";
 
 interface RiskAsset {
   name: string;
@@ -74,18 +75,32 @@ export default function RiskHeatmap() {
     const fetchHeatmap = async () => {
       setLoading(true);
       try {
-        const url = buildApiUrl("/api/v1/dashboard/risk-heatmap");
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3000);
-        const res = await fetch(url, { signal: controller.signal });
-        clearTimeout(timeout);
-        if (!res.ok) throw new Error(`${res.status}`);
-        const data = await res.json();
-        const fetched: RiskAsset[] = Array.isArray(data)
-          ? data
-          : data.assets || data.heatmap || [];
+        const data = await risksApi.getTop10();
+        const list = Array.isArray(data) ? data : ((data as any)?.risks || (data as any)?.top_risks || []);
+        const fetched: RiskAsset[] = list.map((r: any) => ({
+          name: r.title || r.asset_name || r.name || "Enterprise Asset",
+          bwvs_score: Math.round(r.bwvs_score || 50),
+        }));
         setAssets(fetched.length > 0 ? fetched : DEMO_ASSETS);
       } catch {
+        // Fallback to public endpoint if unauthenticated
+        try {
+          const res = await fetch(buildApiUrl("/api/risks/top10/public"));
+          if (res.ok) {
+            const data = await res.json();
+            const list = Array.isArray(data) ? data : (data.risks || []);
+            const fetched = list.map((r: any) => ({
+              name: r.title || r.name || "Enterprise Asset",
+              bwvs_score: Math.round(r.bwvs_score || 50),
+            }));
+            if (fetched.length > 0) {
+              setAssets(fetched);
+              return;
+            }
+          }
+        } catch {
+          // ignore
+        }
         setAssets(DEMO_ASSETS);
       } finally {
         setLoading(false);
