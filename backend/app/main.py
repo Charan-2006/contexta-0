@@ -33,12 +33,15 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting Contexta Backend", version="1.0.0")
     
-    # Initialize database (graceful — server starts even without DB)
-    try:
-        await init_db()
-        logger.info("Database initialized")
-    except Exception as e:
-        logger.warning("Database initialization failed — running in limited mode", error=str(e))
+    # Initialize database (auto create_all only in development/testing mode, migrations in production)
+    if settings.app_env != "production":
+        try:
+            await init_db()
+            logger.info("Database initialized via create_all (dev mode)")
+        except Exception as e:
+            logger.warning("Database initialization failed — running in limited mode", error=str(e))
+    else:
+        logger.info("Production mode active — skipping create_all (schema managed via Alembic migrations)")
     
     # Run startup seeding if database is empty
     try:
