@@ -1,46 +1,62 @@
-import { Home, Flame, Zap, Package, BarChart3, Settings, Shield, AlertCircle, CheckSquare } from 'lucide-react'
+"use client";
+
+import { Home, ShieldAlert, Zap, Server, BarChart3, Settings, Shield, AlertCircle, CheckSquare } from "lucide-react";
 
 interface SidebarProps {
-  activeView: string
-  setActiveView: (view: string) => void
+  activeView: string;
+  setActiveView: (view: string) => void;
 }
+
+const C = {
+  surface: "#0B1224",
+  border: "rgba(99,102,241,0.25)",
+  muted: "#9FB2D4",
+  accent: "#22D3EE",
+};
 
 export default function Sidebar({ activeView, setActiveView }: SidebarProps) {
   const menuItems = [
-    { id: 'overview', label: 'Overview', icon: Home },
-    { id: 'risks', label: 'Top Risks', icon: Flame },
-    { id: 'alerts', label: 'Alerts', icon: AlertCircle },
-    { id: 'actions', label: 'Actions', icon: CheckSquare },
-    { id: 'simulator', label: 'Attack Simulator', icon: Zap },
-    { id: 'assets', label: 'Assets', icon: Package },
-    { id: 'reports', label: 'Reports', icon: BarChart3 },
-    { id: 'executive', label: 'Executive View', icon: Shield },
-    { id: 'settings', label: 'Settings', icon: Settings },
-  ]
+    { id: "overview", label: "SOC Overview", icon: Home },
+    { id: "risks", label: "Top Risks", icon: ShieldAlert },
+    { id: "alerts", label: "Alerts Stream", icon: AlertCircle },
+    { id: "actions", label: "Response Actions", icon: CheckSquare },
+    { id: "simulator", label: "Attack Simulator", icon: Zap },
+    { id: "assets", label: "Asset Inventory", icon: Server },
+    { id: "reports", label: "Reports & Intel", icon: BarChart3 },
+    { id: "executive", label: "Executive View", icon: Shield },
+    { id: "settings", label: "Settings", icon: Settings },
+  ];
 
   return (
-    <aside className="fixed left-0 top-16 w-64 h-[calc(100vh-4rem)] bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 overflow-y-auto transition-colors">
-      <nav className="p-4 space-y-1">
+    <aside
+      style={{
+        background: C.surface,
+        borderRight: `1px solid ${C.border}`,
+      }}
+      className="fixed left-0 top-16 w-60 h-[calc(100vh-4rem)] overflow-y-auto font-mono text-xs z-40"
+    >
+      <nav className="p-3 space-y-1">
         {menuItems.map((item) => {
-          const Icon = item.icon
-          const isActive = activeView === item.id
-          
+          const Icon = item.icon;
+          const isActive = activeView === item.id;
+
           return (
             <button
               key={item.id}
               onClick={() => setActiveView(item.id)}
-              className={`w-full flex items-center space-x-3 px-4 py-3 rounded-md transition-colors text-left ${
-                isActive
-                  ? 'bg-primary text-white'
-                  : 'text-gray-700 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'
-              }`}
+              style={{
+                background: isActive ? "rgba(34,211,238,0.12)" : "transparent",
+                borderLeft: isActive ? `2px solid ${C.accent}` : "2px solid transparent",
+                color: isActive ? "#ffffff" : C.muted,
+              }}
+              className="w-full flex items-center space-x-2.5 px-3 py-2.5 rounded-r transition-all text-left uppercase tracking-wider"
             >
-              <Icon className="w-5 h-5" />
-              <span className="text-sm font-medium">{item.label}</span>
+              <Icon className="w-4 h-4" style={{ color: isActive ? C.accent : C.muted }} />
+              <span className="font-semibold text-xs">{item.label}</span>
             </button>
-          )
+          );
         })}
       </nav>
     </aside>
-  )
+  );
 }

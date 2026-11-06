@@ -15,7 +15,24 @@ import {
   Laptop,
   Cloud,
 } from "lucide-react";
-import { assetsApi, type Asset as ApiAsset, type AssetCreate } from "@/lib/api";
+import { assetsApi, type Asset as ApiAsset } from "@/lib/api";
+
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  cyan: "#22D3EE",
+  indigo: "#6366F1",
+  purple: "#A78BFA",
+  green: "#22C55E",
+  warning: "#F59E0B",
+  red: "#EF4444",
+};
 
 interface DisplayAsset {
   id: string;
@@ -186,50 +203,46 @@ export default function AssetsView() {
     });
   };
 
-  const getStatusBadgeColor = (status: string) => {
-    switch (status) {
-      case "healthy":
-        return "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400";
-      case "warning":
-        return "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400";
-      case "critical":
-        return "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400";
-      default:
-        return "bg-gray-100 text-gray-800 dark:text-white";
-    }
-  };
-
   const getTypeIcon = (type: string) => {
     const t = type.toLowerCase();
-    if (t.includes("server")) return <Server className="w-5 h-5" />;
-    if (t.includes("database")) return <Database className="w-5 h-5" />;
-    if (t.includes("workstation")) return <Laptop className="w-5 h-5" />;
-    if (t.includes("cloud")) return <Cloud className="w-5 h-5" />;
-    return <Shield className="w-5 h-5" />;
+    if (t.includes("server")) return <Server className="w-4 h-4 text-cyan-400" />;
+    if (t.includes("database")) return <Database className="w-4 h-4 text-purple-400" />;
+    if (t.includes("workstation")) return <Laptop className="w-4 h-4 text-blue-400" />;
+    if (t.includes("cloud")) return <Cloud className="w-4 h-4 text-teal-400" />;
+    return <Shield className="w-4 h-4 text-indigo-400" />;
   };
+
+  const healthyCount = assets.filter((a) => a.status === "healthy").length;
+  const warningCount = assets.filter((a) => a.status === "warning").length;
+  const criticalCount = assets.filter((a) => a.status === "critical").length;
 
   return (
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-3">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
-            Assets Inventory
-          </h1>
+          <div className="text-white text-base font-bold tracking-widest uppercase flex items-center gap-2">
+            <Server className="w-4 h-4 text-cyan-400" /> ASSET INVENTORY & TOPOLOGY
+          </div>
           {loading && (
-            <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+            <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
           )}
         </div>
         <div className="flex items-center space-x-2">
           <button
             onClick={() => fetchAssets(true)}
             disabled={refreshing || loading}
-            className="px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex items-center space-x-2"
+            style={{
+              background: C.surface,
+              border: `1px solid ${C.border}`,
+              color: C.muted,
+            }}
+            className="px-3 py-1.5 rounded text-xs font-mono tracking-wider hover:text-white hover:border-cyan-400 transition flex items-center space-x-1.5"
           >
             <RefreshCw
-              className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
+              className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-cyan-400" : ""}`}
             />
-            <span>Refresh</span>
+            <span>REFRESH</span>
           </button>
           <button
             onClick={() => {
@@ -245,211 +258,342 @@ export default function AssetsView() {
               });
               setIsCreateOpen(true);
             }}
-            className="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-md text-sm font-medium transition-colors flex items-center space-x-1"
+            style={{
+              background: `${C.accent}22`,
+              border: `1px solid ${C.accent}55`,
+              color: C.accent,
+            }}
+            className="px-3 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition flex items-center space-x-1"
           >
-            <Plus className="w-4 h-4" />
-            <span>Add Asset</span>
+            <Plus className="w-3.5 h-3.5" />
+            <span>ADD ASSET</span>
           </button>
         </div>
       </div>
 
       {/* Error alert */}
       {error && (
-        <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 flex items-center justify-between">
+        <div
+          style={{
+            background: "rgba(239,68,68,0.12)",
+            border: "1px solid rgba(239,68,68,0.35)",
+            color: "#EF4444",
+          }}
+          className="p-3 rounded text-xs flex items-center justify-between font-mono"
+        >
           <span>{error}</span>
           <button
             onClick={() => fetchAssets(true)}
-            className="text-sm underline hover:text-red-300"
+            className="underline hover:text-red-300 ml-4"
           >
-            Retry
+            RETRY
           </button>
         </div>
       )}
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700">
-          <div className="text-sm text-gray-600 dark:text-gray-400">
-            Total Assets
+      {/* Summary StatCards */}
+      <div className="grid grid-cols-4 gap-3">
+        <div
+          style={{
+            background: C.card,
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: 14,
+          }}
+        >
+          <div style={{ color: C.muted, fontSize: 10, letterSpacing: 1.5, fontWeight: 700 }}>
+            TOTAL ASSETS
           </div>
-          <div className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
+          <div
+            style={{
+              color: C.cyan,
+              fontSize: 26,
+              fontWeight: 700,
+              fontFamily: "'JetBrains Mono', monospace",
+              lineHeight: 1.2,
+              marginTop: 4,
+            }}
+          >
             {assets.length}
           </div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Registered infrastructure</div>
         </div>
-        <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700">
-          <div className="text-sm text-gray-600 dark:text-gray-400">Healthy</div>
-          <div className="text-2xl font-bold text-green-600 mt-1">
-            {assets.filter((a) => a.status === "healthy").length}
+
+        <div
+          style={{
+            background: C.card,
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: 14,
+          }}
+        >
+          <div style={{ color: C.muted, fontSize: 10, letterSpacing: 1.5, fontWeight: 700 }}>
+            HEALTHY
           </div>
+          <div
+            style={{
+              color: C.green,
+              fontSize: 26,
+              fontWeight: 700,
+              fontFamily: "'JetBrains Mono', monospace",
+              lineHeight: 1.2,
+              marginTop: 4,
+            }}
+          >
+            {healthyCount}
+          </div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Zero active criticals</div>
         </div>
-        <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700">
-          <div className="text-sm text-gray-600 dark:text-gray-400">Warning</div>
-          <div className="text-2xl font-bold text-yellow-600 mt-1">
-            {assets.filter((a) => a.status === "warning").length}
+
+        <div
+          style={{
+            background: C.card,
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: 14,
+          }}
+        >
+          <div style={{ color: C.muted, fontSize: 10, letterSpacing: 1.5, fontWeight: 700 }}>
+            WARNING
           </div>
+          <div
+            style={{
+              color: C.warning,
+              fontSize: 26,
+              fontWeight: 700,
+              fontFamily: "'JetBrains Mono', monospace",
+              lineHeight: 1.2,
+              marginTop: 4,
+            }}
+          >
+            {warningCount}
+          </div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Elevated exposure</div>
         </div>
-        <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700">
-          <div className="text-sm text-gray-600 dark:text-gray-400">Critical</div>
-          <div className="text-2xl font-bold text-red-600 mt-1">
-            {assets.filter((a) => a.status === "critical").length}
+
+        <div
+          style={{
+            background: C.card,
+            border: `1px solid ${criticalCount > 0 ? `${C.red}55` : C.border}`,
+            borderRadius: 8,
+            padding: 14,
+            boxShadow: criticalCount > 0 ? "0 0 14px rgba(239,68,68,0.15)" : "none",
+          }}
+        >
+          <div style={{ color: C.muted, fontSize: 10, letterSpacing: 1.5, fontWeight: 700 }}>
+            CRITICAL
           </div>
+          <div
+            style={{
+              color: C.red,
+              fontSize: 26,
+              fontWeight: 700,
+              fontFamily: "'JetBrains Mono', monospace",
+              lineHeight: 1.2,
+              marginTop: 4,
+            }}
+          >
+            {criticalCount}
+          </div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Requires immediate patch</div>
         </div>
       </div>
 
       {/* Assets Table */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
+      <div
+        style={{
+          background: C.card,
+          border: `1px solid ${C.border}`,
+          borderRadius: 8,
+          overflow: "hidden",
+        }}
+      >
         {loading && assets.length === 0 ? (
-          <div className="p-12 text-center text-gray-500 flex flex-col items-center">
-            <Loader2 className="w-8 h-8 animate-spin text-cyan-500 mb-2" />
-            Loading assets from backend...
+          <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center font-mono text-xs">
+            <Loader2 className="w-6 h-6 animate-spin text-cyan-400 mb-2" />
+            POLLING ASSETS INVENTORY...
           </div>
         ) : assets.length === 0 ? (
-          <div className="p-12 text-center text-gray-500">
-            <Shield className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-            <p className="text-base font-medium">No assets registered yet.</p>
-            <p className="text-sm text-gray-400 mt-1">Click &ldquo;Add Asset&rdquo; above to register your first critical asset.</p>
+          <div className="p-12 text-center text-slate-400 font-mono">
+            <Shield className="w-10 h-10 text-slate-500 mx-auto mb-2 opacity-60" />
+            <p className="text-sm font-semibold text-slate-300">NO ASSETS REGISTERED</p>
+            <p className="text-xs text-slate-500 mt-1">Click &ldquo;ADD ASSET&rdquo; above to register an infrastructure node.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700">
+            <table className="w-full text-left">
+              <thead
+                style={{
+                  background: C.surface,
+                  borderBottom: `1px solid ${C.border}`,
+                }}
+              >
                 <tr>
-                  <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white">
-                    Asset Name
-                  </th>
-                  <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white">
-                    Type
-                  </th>
-                  <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white">
-                    Criticality
-                  </th>
-                  <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white">
-                    Status
-                  </th>
-                  <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white">
-                    Vulns
-                  </th>
-                  <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white">
-                    Location
-                  </th>
-                  <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white">
-                    Owner
-                  </th>
-                  <th className="px-6 py-3 text-right text-sm font-semibold text-gray-900 dark:text-white">
-                    Actions
-                  </th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>ASSET NAME</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>TYPE</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>CRITICALITY</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>STATUS</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>VULNS</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>LOCATION</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>OWNER</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>ACTIONS</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                {assets.map((asset) => (
-                  <tr
-                    key={asset.id}
-                    className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-                  >
-                    <td className="px-6 py-4 text-sm">
-                      <div className="flex items-center space-x-2">
-                        <div className="text-gray-400">
-                          {getTypeIcon(asset.type)}
-                        </div>
-                        <div>
-                          <div className="font-medium text-gray-900 dark:text-white">
-                            {asset.name}
+              <tbody className="divide-y" style={{ borderColor: "rgba(99,102,241,0.15)" }}>
+                {assets.map((asset) => {
+                  const statusColor =
+                    asset.status === "critical"
+                      ? C.red
+                      : asset.status === "warning"
+                      ? C.warning
+                      : C.green;
+
+                  return (
+                    <tr
+                      key={asset.id}
+                      className="hover:bg-indigo-950/20 transition-colors"
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex items-center space-x-2.5">
+                          <div className="p-1.5 rounded bg-slate-900/60 border border-indigo-500/30">
+                            {getTypeIcon(asset.type)}
                           </div>
-                          <div className="text-xs text-gray-500 font-mono">{asset.id}</div>
+                          <div>
+                            <div className="font-semibold text-xs text-white">
+                              {asset.name}
+                            </div>
+                            <div
+                              className="text-[10px] font-mono text-slate-500 truncate max-w-[140px]"
+                              title={asset.id}
+                            >
+                              {asset.id}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-600 dark:text-gray-300">
-                      {asset.type}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-600 dark:text-gray-300 font-mono text-xs">
-                      {asset.criticality}
-                    </td>
-                    <td className="px-6 py-4 text-sm">
-                      <span
-                        className={`px-3 py-1 rounded-full text-xs font-semibold ${getStatusBadgeColor(asset.status)}`}
-                      >
-                        {asset.status.charAt(0).toUpperCase() +
-                          asset.status.slice(1)}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-sm">
-                      <div className="flex items-center space-x-1">
-                        {asset.vulnerabilities > 0 && (
-                          <AlertCircle className="w-4 h-4 text-red-500" />
-                        )}
-                        <span className="text-gray-900 dark:text-white font-medium">
-                          {asset.vulnerabilities}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-300">
+                        {asset.type}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-mono text-indigo-300">
+                        {asset.criticality}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          style={{
+                            background: statusColor + "18",
+                            border: `1px solid ${statusColor}55`,
+                            color: statusColor,
+                            fontFamily: "'JetBrains Mono', monospace",
+                          }}
+                          className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"
+                        >
+                          {asset.status}
                         </span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-600 dark:text-gray-300">
-                      {asset.location}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-600 dark:text-gray-300">
-                      {asset.owner}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-right space-x-2">
-                      <button
-                        onClick={() => openEditModal(asset)}
-                        className="p-1 text-gray-400 hover:text-cyan-400 transition"
-                        title="Edit Asset"
-                      >
-                        <Edit2 className="w-4 h-4 inline" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(asset.id, asset.name)}
-                        className="p-1 text-gray-400 hover:text-red-400 transition"
-                        title="Delete Asset"
-                      >
-                        <Trash2 className="w-4 h-4 inline" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center space-x-1 font-mono text-xs">
+                          {asset.vulnerabilities > 0 && (
+                            <AlertCircle className="w-3.5 h-3.5 text-red-400" />
+                          )}
+                          <span
+                            className={
+                              asset.vulnerabilities > 0
+                                ? "text-red-400 font-bold"
+                                : "text-slate-400"
+                            }
+                          >
+                            {asset.vulnerabilities}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-400 font-mono">
+                        {asset.location}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-300">
+                        {asset.owner}
+                      </td>
+                      <td className="px-4 py-3 text-right space-x-2">
+                        <button
+                          onClick={() => openEditModal(asset)}
+                          className="p-1 text-slate-400 hover:text-cyan-400 transition"
+                          title="Edit Asset"
+                        >
+                          <Edit2 className="w-3.5 h-3.5 inline" />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(asset.id, asset.name)}
+                          className="p-1 text-slate-400 hover:text-red-400 transition"
+                          title="Delete Asset"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 inline" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
 
-      {/* Add / Edit Modal */}
+      {/* Add / Edit Cyber Modal */}
       {(isCreateOpen || editingAsset) && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-md shadow-2xl text-white">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-lg font-bold">
-                {editingAsset ? "Edit Asset" : "Register New Asset"}
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div
+            style={{
+              background: C.surface,
+              border: `1px solid ${C.border2}`,
+              boxShadow: "0 0 30px rgba(34,211,238,0.12)",
+            }}
+            className="rounded-xl p-5 w-full max-w-md text-white font-sans"
+          >
+            <div className="flex justify-between items-center mb-4 pb-3 border-b border-indigo-500/25">
+              <h3 className="text-sm font-bold tracking-wider uppercase text-white font-mono flex items-center gap-2">
+                <span className="text-cyan-400">◈</span>
+                {editingAsset ? "Edit Asset Configuration" : "Register New Asset"}
               </h3>
               <button
                 onClick={() => {
                   setIsCreateOpen(false);
                   setEditingAsset(null);
                 }}
-                className="text-gray-400 hover:text-white"
+                className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800 transition"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
             <form onSubmit={editingAsset ? handleUpdate : handleCreate} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">Asset Name</label>
+                <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                  ASSET NAME
+                </label>
                 <input
                   type="text"
                   required
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                  style={{
+                    background: C.card,
+                    borderColor: C.border,
+                  }}
+                  className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                   placeholder="e.g. Core Auth Gateway"
                 />
               </div>
               {!editingAsset && (
                 <div>
-                  <label className="block text-xs font-medium text-gray-300 mb-1">Asset Type</label>
+                  <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                    ASSET TYPE
+                  </label>
                   <select
                     value={formData.asset_type}
                     onChange={(e) => setFormData({ ...formData, asset_type: e.target.value })}
-                    className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                    style={{
+                      background: C.card,
+                      borderColor: C.border,
+                    }}
+                    className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                   >
                     <option value="server">Server</option>
                     <option value="database">Database</option>
@@ -460,11 +604,17 @@ export default function AssetsView() {
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">Criticality</label>
+                <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                  CRITICALITY TIER
+                </label>
                 <select
                   value={formData.criticality}
                   onChange={(e) => setFormData({ ...formData, criticality: e.target.value })}
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                  style={{
+                    background: C.card,
+                    borderColor: C.border,
+                  }}
+                  className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                 >
                   <option value="payment_payroll">Payment / Payroll (Top Critical)</option>
                   <option value="core_backend">Core Backend</option>
@@ -474,42 +624,63 @@ export default function AssetsView() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-gray-300 mb-1">Owner</label>
+                  <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                    OWNER
+                  </label>
                   <input
                     type="text"
                     value={formData.owner}
                     onChange={(e) => setFormData({ ...formData, owner: e.target.value })}
-                    className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                    style={{
+                      background: C.card,
+                      borderColor: C.border,
+                    }}
+                    className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-300 mb-1">Location</label>
+                  <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                    LOCATION / ZONE
+                  </label>
                   <input
                     type="text"
                     value={formData.location}
                     onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                    className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                    style={{
+                      background: C.card,
+                      borderColor: C.border,
+                    }}
+                    className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                   />
                 </div>
               </div>
-              <div className="flex justify-end space-x-2 pt-3">
+              <div className="flex justify-end space-x-2 pt-3 border-t border-indigo-500/20">
                 <button
                   type="button"
                   onClick={() => {
                     setIsCreateOpen(false);
                     setEditingAsset(null);
                   }}
-                  className="px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded text-sm text-gray-300"
+                  style={{
+                    background: C.card,
+                    borderColor: C.border,
+                  }}
+                  className="px-3 py-1.5 rounded text-xs font-mono text-slate-300 hover:text-white border"
                 >
-                  Cancel
+                  CANCEL
                 </button>
                 <button
                   type="submit"
                   disabled={formLoading}
-                  className="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 rounded text-sm font-semibold text-white flex items-center space-x-1"
+                  style={{
+                    background: `${C.accent}22`,
+                    borderColor: `${C.accent}66`,
+                    color: C.accent,
+                  }}
+                  className="px-4 py-1.5 rounded text-xs font-mono font-bold tracking-wider border hover:brightness-125 transition flex items-center space-x-1"
                 >
-                  {formLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{editingAsset ? "Save Changes" : "Create Asset"}</span>
+                  {formLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingAsset ? "SAVE CHANGES" : "CREATE ASSET"}</span>
                 </button>
               </div>
             </form>

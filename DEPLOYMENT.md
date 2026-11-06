@@ -181,3 +181,4 @@ curl -s https://your-backend.onrender.com/api/risks/top10/public | jq
 2. **Rate Limiting**: Contexta uses Redis-backed rate limiting on `/api/auth/login` to prevent brute force attacks. Ensure Redis connectivity is monitored.
 3. **HTTPS Everywhere**: Vercel and Render automatically terminate TLS/SSL. Ensure all communication is enforced over HTTPS.
 4. **Offline Resilience**: If external CISA/NVD feeds experience downtime or rate limiting, Contexta automatically loads `sample_cves.json`, ensuring SOC analysts always have full vulnerability visibility.
+

@@ -4,6 +4,23 @@ import { useState, useEffect } from "react";
 import { ChevronDown, ChevronUp, Loader2, Flame } from "lucide-react";
 import { risksApi, type Risk } from "@/lib/api";
 
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  cyan: "#22D3EE",
+  indigo: "#6366F1",
+  purple: "#A78BFA",
+  green: "#22C55E",
+  warning: "#F59E0B",
+  red: "#EF4444",
+};
+
 interface TopRisksTableProps {
   onShowMore?: () => void;
 }
@@ -61,64 +78,93 @@ export default function TopRisksTable({ onShowMore }: TopRisksTableProps) {
   const getSeverityColor = (severity: string) => {
     switch (severity) {
       case "CRITICAL":
-        return "bg-red-500/20 text-red-400 border border-red-500/40";
+        return C.red;
       case "HIGH":
-        return "bg-amber-500/20 text-amber-400 border border-amber-500/40";
+        return C.warning;
       case "MEDIUM":
-        return "bg-blue-500/20 text-blue-400 border border-blue-500/40";
+        return C.cyan;
       default:
-        return "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40";
+        return C.green;
     }
   };
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-4 transition-colors">
+    <div
+      style={{
+        background: C.card,
+        border: `1px solid ${C.border}`,
+        borderRadius: 8,
+        padding: 16,
+      }}
+    >
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center space-x-2">
-          <Flame className="w-5 h-5 text-amber-500" />
-          <h3 className="text-base font-semibold text-gray-900 dark:text-white">
-            Top Business-Weighted Risks
+          <Flame className="w-4 h-4 text-amber-400" />
+          <h3 style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1 }} className="uppercase font-mono">
+            TOP BUSINESS-WEIGHTED RISKS
           </h3>
         </div>
-        {loading && <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />}
+        {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />}
       </div>
 
       {error ? (
-        <div className="p-3 text-xs text-red-400 bg-red-500/10 rounded border border-red-500/20">
+        <div className="p-3 text-xs text-red-400 bg-red-500/10 rounded border border-red-500/20 font-mono">
           {error}
         </div>
       ) : risks.length === 0 && !loading ? (
-        <div className="p-4 text-center text-xs text-gray-400">
-          No top risks currently recorded.
+        <div className="p-4 text-center text-xs text-slate-400 font-mono">
+          No risks currently catalogued.
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="w-full text-xs text-left">
             <thead>
-              <tr className="border-b border-gray-200 dark:border-gray-700 text-gray-500">
-                <th className="text-left py-2 px-1">#</th>
-                <th className="text-left py-2 px-1">Risk</th>
-                <th className="text-left py-2 px-1">Score</th>
-                <th className="text-left py-2 px-1">Severity</th>
-                <th className="text-right py-2 px-1">Assets</th>
+              <tr style={{ borderBottom: `1px solid ${C.border}`, color: C.muted }} className="text-[10px] font-mono tracking-wider">
+                <th className="py-2 px-1">#</th>
+                <th className="py-2 px-2">VULNERABILITY</th>
+                <th className="py-2 px-2">SCORE</th>
+                <th className="py-2 px-2">SEVERITY</th>
+                <th className="py-2 px-2 text-right">TARGETS</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-700/50">
-              {displayedRisks.map((r) => (
-                <tr key={r.rank} className="hover:bg-gray-50 dark:hover:bg-gray-700/30">
-                  <td className="py-2 px-1 font-bold text-cyan-400">#{r.rank}</td>
-                  <td className="py-2 px-1 font-medium text-gray-800 dark:text-white truncate max-w-[140px]" title={r.name}>
-                    {r.name}
-                  </td>
-                  <td className="py-2 px-1 font-mono">{r.score}</td>
-                  <td className="py-2 px-1">
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${getSeverityColor(r.severity)}`}>
-                      {r.severity}
-                    </span>
-                  </td>
-                  <td className="py-2 px-1 text-right text-gray-400">{r.affected}</td>
-                </tr>
-              ))}
+            <tbody className="divide-y" style={{ borderColor: "rgba(99,102,241,0.15)" }}>
+              {displayedRisks.map((risk) => {
+                const sevColor = getSeverityColor(risk.severity);
+                return (
+                  <tr
+                    key={risk.rank}
+                    className="hover:bg-indigo-950/20 transition-colors"
+                  >
+                    <td className="py-2 px-1 font-mono text-cyan-400 font-bold">
+                      #{risk.rank}
+                    </td>
+                    <td className="py-2 px-2">
+                      <div className="text-white font-medium truncate max-w-[150px]">
+                        {risk.name}
+                      </div>
+                    </td>
+                    <td className="py-2 px-2 font-mono font-bold" style={{ color: sevColor }}>
+                      {risk.score}
+                    </td>
+                    <td className="py-2 px-2">
+                      <span
+                        style={{
+                          background: sevColor + "18",
+                          border: `1px solid ${sevColor}55`,
+                          color: sevColor,
+                          fontFamily: "'JetBrains Mono', monospace",
+                        }}
+                        className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase"
+                      >
+                        {risk.severity}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-400 font-mono">
+                      {risk.affected}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -126,14 +172,15 @@ export default function TopRisksTable({ onShowMore }: TopRisksTableProps) {
 
       {risks.length > 5 && (
         <button
-          onClick={() => {
-            if (onShowMore) onShowMore();
-            else setShowAll(!showAll);
+          onClick={() => (onShowMore ? onShowMore() : setShowAll(!showAll))}
+          style={{
+            color: C.accent,
+            borderTop: `1px solid ${C.border}`,
           }}
-          className="w-full mt-3 py-1.5 text-xs text-cyan-400 hover:text-cyan-300 flex items-center justify-center space-x-1 border-t border-gray-100 dark:border-gray-700/50"
+          className="w-full mt-2 pt-2 flex items-center justify-center space-x-1 text-xs font-mono font-semibold hover:brightness-125 transition"
         >
-          <span>{showAll ? "Show Less" : `View All (${risks.length})`}</span>
-          {showAll ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          <span>{showAll ? "COLLAPSE LIST" : `EXPAND ALL (${risks.length})`}</span>
+          {showAll ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
       )}
     </div>

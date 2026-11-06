@@ -1,182 +1,251 @@
-'use client'
+"use client";
 
-import React from 'react'
-import { X, Shield, Search, Database, Briefcase, Activity } from 'lucide-react'
+import React from "react";
+import { X, Shield, Search, Database, Briefcase, Activity } from "lucide-react";
 
 interface AgentMessage {
-    agent: 'analyst' | 'intel' | 'forensics' | 'business' | 'response'
-    message: string
-    timestamp: string
+  agent: "analyst" | "intel" | "forensics" | "business" | "response";
+  message: string;
+  timestamp: string;
 }
 
 interface AgentDiscussionModalProps {
-    isOpen: boolean
-    onClose: () => void
-    riskName: string
-    messages: AgentMessage[]
-    isLoading: boolean
+  isOpen: boolean;
+  onClose: () => void;
+  riskName: string;
+  messages: AgentMessage[];
+  isLoading: boolean;
 }
 
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  cyan: "#22D3EE",
+  indigo: "#6366F1",
+  purple: "#A78BFA",
+  green: "#22C55E",
+  warning: "#F59E0B",
+  red: "#EF4444",
+};
+
+const AGENT_COLORS = {
+  analyst: C.cyan,
+  intel: C.purple,
+  forensics: C.warning,
+  business: C.green,
+  response: C.red,
+};
+
 export default function AgentDiscussionModal({
-    isOpen,
-    onClose,
-    riskName,
-    messages,
-    isLoading
+  isOpen,
+  onClose,
+  riskName,
+  messages,
+  isLoading,
 }: AgentDiscussionModalProps) {
-    const [displayedMessages, setDisplayedMessages] = React.useState<AgentMessage[]>([])
-    const [typingAgent, setTypingAgent] = React.useState<string | null>(null)
-    const messagesEndRef = React.useRef<HTMLDivElement>(null)
+  const [displayedMessages, setDisplayedMessages] = React.useState<AgentMessage[]>([]);
+  const [typingAgent, setTypingAgent] = React.useState<string | null>(null);
+  const messagesEndRef = React.useRef<HTMLDivElement>(null);
+  const cancelRef = React.useRef(false);
 
-    // Reset conversation when modal opens or messages change
-    React.useEffect(() => {
-        if (isOpen && messages.length > 0) {
-            setDisplayedMessages([])
-            processMessages(messages)
+  React.useEffect(() => {
+    if (isOpen && messages.length > 0) {
+      cancelRef.current = false;
+      setDisplayedMessages([]);
+      (async () => {
+        for (let i = 0; i < messages.length; i++) {
+          if (cancelRef.current) return;
+          setTypingAgent(messages[i].agent);
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          if (cancelRef.current) return;
+          setDisplayedMessages((prev) => [...prev, messages[i]]);
+          setTypingAgent(null);
+          if (i < messages.length - 1) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
         }
-    }, [isOpen, messages])
-
-    // Auto-scroll to bottom
-    React.useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-    }, [displayedMessages, typingAgent])
-
-    const processMessages = async (allMessages: AgentMessage[]) => {
-        for (let i = 0; i < allMessages.length; i++) {
-            // Set typing indicator for the next agent
-            setTypingAgent(allMessages[i].agent)
-
-            // Wait for a simulated typing duration (e.g. 1.5s to 3s)
-            await new Promise(resolve => setTimeout(resolve, 2000))
-
-            // Add message
-            setDisplayedMessages(prev => [...prev, allMessages[i]])
-            setTypingAgent(null) // Stop typing briefly
-
-            // Small pause before next typing starts (unless it's the last one)
-            if (i < allMessages.length - 1) {
-                await new Promise(resolve => setTimeout(resolve, 500))
-            }
-        }
+      })();
     }
+    return () => {
+      cancelRef.current = true;
+    };
+  }, [isOpen, messages]);
 
-    if (!isOpen) return null
+  React.useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [displayedMessages, typingAgent]);
 
-    const getAgentColor = (agent: string) => {
-        switch (agent) {
-            case 'analyst': return 'bg-blue-100 text-blue-800 border-blue-200'
-            case 'intel': return 'bg-purple-100 text-purple-800 border-purple-200'
-            case 'forensics': return 'bg-orange-100 text-orange-800 border-orange-200'
-            case 'business': return 'bg-green-100 text-green-800 border-green-200'
-            case 'response': return 'bg-red-100 text-red-800 border-red-200'
-            default: return 'bg-gray-100 text-gray-800 border-gray-200'
-        }
+  if (!isOpen) return null;
+
+  const getAgentIcon = (agent: string) => {
+    switch (agent) {
+      case "analyst":
+        return <Shield className="w-4 h-4" />;
+      case "intel":
+        return <Search className="w-4 h-4" />;
+      case "forensics":
+        return <Database className="w-4 h-4" />;
+      case "business":
+        return <Briefcase className="w-4 h-4" />;
+      case "response":
+        return <Activity className="w-4 h-4" />;
+      default:
+        return <Shield className="w-4 h-4" />;
     }
+  };
 
-    const getAgentIcon = (agent: string) => {
-        switch (agent) {
-            case 'analyst': return <Shield className="w-4 h-4" />
-            case 'intel': return <Search className="w-4 h-4" />
-            case 'forensics': return <Database className="w-4 h-4" />
-            case 'business': return <Briefcase className="w-4 h-4" />
-            case 'response': return <Activity className="w-4 h-4" />
-            default: return <Shield className="w-4 h-4" />
-        }
-    }
-
-    const getAgentName = (agent: string) => {
-        return agent.charAt(0).toUpperCase() + agent.slice(1)
-    }
-
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 backdrop-blur-sm">
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-3xl max-h-[80vh] flex flex-col m-4 border border-gray-200 dark:border-gray-700">
-                {/* Header */}
-                <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 rounded-t-lg">
-                    <div>
-                        <h2 className="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                            <Shield className="w-5 h-5 text-primary" />
-                            Agent Discussion
-                        </h2>
-                        <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                            Analyzing: <span className="font-medium text-gray-900 dark:text-white">{riskName}</span>
-                        </p>
-                    </div>
-                    <button
-                        onClick={onClose}
-                        className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
-                    >
-                        <X className="w-6 h-6" />
-                    </button>
-                </div>
-
-                {/* Content */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-gray-50/50 dark:bg-gray-900/50">
-                    {isLoading ? (
-                        <div className="flex flex-col items-center justify-center py-12 space-y-4">
-                            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
-                            <p className="text-gray-500 dark:text-gray-400 animate-pulse">Initializing Multi-Agent Swarm...</p>
-                            <div className="flex space-x-2">
-                                <span className="w-3 h-3 bg-blue-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-                                <span className="w-3 h-3 bg-purple-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-                                <span className="w-3 h-3 bg-orange-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
-                                <span className="w-3 h-3 bg-green-400 rounded-full animate-bounce" style={{ animationDelay: '450ms' }}></span>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="space-y-4">
-                            {displayedMessages.map((msg, index) => (
-                                <div key={index} className="flex gap-4 animate-slideUp fade-in">
-                                    <div className={`flex items-center justify-center w-8 h-8 rounded-full shrink-0 ${msg.agent === 'analyst' ? 'bg-blue-100 text-blue-600' :
-                                        msg.agent === 'intel' ? 'bg-purple-100 text-purple-600' :
-                                            msg.agent === 'forensics' ? 'bg-orange-100 text-orange-600' :
-                                                msg.agent === 'business' ? 'bg-green-100 text-green-600' :
-                                                    'bg-red-100 text-red-600'
-                                        }`}>
-                                        {getAgentIcon(msg.agent)}
-                                    </div>
-                                    <div className={`flex-1 rounded-lg p-4 border ${getAgentColor(msg.agent)}`}>
-                                        <div className="flex items-center justify-between mb-2">
-                                            <span className="font-bold text-sm uppercase tracking-wider">{getAgentName(msg.agent)} Agent</span>
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-xs opacity-75">{msg.timestamp}</span>
-                                            </div>
-                                        </div>
-                                        <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.message}</p>
-                                    </div>
-                                </div>
-                            ))}
-
-                            {typingAgent && (
-                                <div className="flex gap-4 animate-pulse">
-                                    <div className={`flex items-center justify-center w-8 h-8 rounded-full shrink-0 bg-gray-200 text-gray-500`}>
-                                        {getAgentIcon(typingAgent)}
-                                    </div>
-                                    <div className="flex items-center p-3 rounded-lg border border-gray-200 bg-white dark:bg-gray-800">
-                                        <span className="text-xs text-gray-500 mr-2">{getAgentName(typingAgent)} is typing</span>
-                                        <div className="flex space-x-1">
-                                            <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                                            <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                                            <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                            <div ref={messagesEndRef} />
-                        </div>
-                    )}
-                </div>
-
-                {/* Footer */}
-                <div className="p-4 border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-b-lg flex justify-between items-center bg-opacity-50">
-                    <div className="flex space-x-4 text-xs text-gray-500">
-                        <div className="flex items-center"><span className="w-2 h-2 bg-blue-500 rounded-full mr-1"></span>Analyst</div>
-                        <div className="flex items-center"><span className="w-2 h-2 bg-purple-500 rounded-full mr-1"></span>Intel</div>
-                        <div className="flex items-center"><span className="w-2 h-2 bg-orange-500 rounded-full mr-1"></span>Forensics</div>
-                        <div className="flex items-center"><span className="w-2 h-2 bg-green-500 rounded-full mr-1"></span>Business</div>
-                    </div>
-                </div>
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+      <div
+        style={{
+          background: C.surface,
+          border: `1px solid ${C.border2}`,
+          boxShadow: "0 0 50px rgba(34,211,238,0.15)",
+        }}
+        className="rounded-xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden text-white font-sans"
+      >
+        {/* Header */}
+        <div
+          style={{
+            background: C.surface,
+            borderBottom: `1px solid ${C.border}`,
+          }}
+          className="flex items-center justify-between p-4 px-6 shrink-0"
+        >
+          <div>
+            <div className="text-sm font-bold tracking-widest uppercase text-white font-mono flex items-center gap-2">
+              <Shield className="w-4 h-4 text-cyan-400" /> MULTI-AGENT SWARM CONSENSUS
             </div>
+            <p className="text-xs text-slate-400 mt-0.5 font-mono">
+              Analyzing Target: <span className="text-amber-400 font-semibold">{riskName}</span>
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800 transition"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
-    )
+
+        {/* Content */}
+        <div
+          style={{ background: "#060B1A" }}
+          className="flex-1 overflow-y-auto p-5 space-y-3.5 font-mono"
+        >
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center py-16 space-y-4">
+              <div className="flex space-x-2">
+                {[C.cyan, C.purple, C.warning, C.green, C.red].map((color, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      background: color,
+                      animation: `bounce 1.2s infinite ${i * 0.15}s`,
+                    }}
+                    className="w-2.5 h-2.5 rounded-full"
+                  />
+                ))}
+              </div>
+              <p className="text-xs text-slate-400 tracking-wider">
+                SYNCHRONIZING SPECIALIZED REASONING ENGINES...
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {displayedMessages.map((msg, index) => {
+                const color = AGENT_COLORS[msg.agent] || C.cyan;
+                return (
+                  <div key={index} className="flex gap-3 items-start animate-fadeIn">
+                    <div
+                      style={{
+                        background: color + "18",
+                        border: `1px solid ${color}55`,
+                        color,
+                      }}
+                      className="p-2 rounded-lg shrink-0 mt-0.5"
+                    >
+                      {getAgentIcon(msg.agent)}
+                    </div>
+                    <div
+                      style={{
+                        background: C.card,
+                        border: `1px solid ${color}33`,
+                      }}
+                      className="flex-1 rounded-lg p-3.5"
+                    >
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span
+                          style={{ color }}
+                          className="font-bold text-xs uppercase tracking-wider font-mono"
+                        >
+                          {msg.agent} Agent
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          {msg.timestamp}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-200 leading-relaxed font-sans whitespace-pre-wrap">
+                        {msg.message}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {typingAgent && (
+                <div className="flex gap-3 items-center opacity-80">
+                  <div
+                    style={{
+                      background: "rgba(127,147,184,0.15)",
+                      border: `1px solid ${C.border}`,
+                      color: C.muted,
+                    }}
+                    className="p-2 rounded-lg shrink-0"
+                  >
+                    {getAgentIcon(typingAgent)}
+                  </div>
+                  <div
+                    style={{
+                      background: C.card,
+                      border: `1px solid ${C.border}`,
+                    }}
+                    className="flex items-center p-2.5 px-3 rounded-lg text-xs font-mono text-slate-400 gap-2"
+                  >
+                    <span>{typingAgent} is evaluating heuristics...</span>
+                    <span className="animate-pulse text-cyan-400">•••</span>
+                  </div>
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div
+          style={{
+            background: C.surface,
+            borderTop: `1px solid ${C.border}`,
+          }}
+          className="p-3 px-6 shrink-0 flex justify-between items-center text-[10px] font-mono text-slate-400"
+        >
+          <div className="flex space-x-4">
+            <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ background: C.cyan }} />Analyst</span>
+            <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ background: C.purple }} />Intel</span>
+            <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ background: C.warning }} />Forensics</span>
+            <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ background: C.green }} />Business</span>
+            <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ background: C.red }} />Response</span>
+          </div>
+          <span className="text-slate-500">Autonomous Reasoning Active</span>
+        </div>
+      </div>
+    </div>
+  );
 }

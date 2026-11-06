@@ -1,8 +1,23 @@
- "use client";
+"use client";
 
 import React, { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { ArrowLeft, Shield } from "lucide-react";
 import IncidentAnalysisPanel from "@/components/dashboard/IncidentAnalysisPanel";
+
+const C = {
+  bg: "#060B1A",
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  cyan: "#22D3EE",
+};
 
 function IncidentAnalysisContent() {
   const searchParams = useSearchParams();
@@ -12,23 +27,64 @@ function IncidentAnalysisContent() {
   const incidentId = useMemo(() => incidentIdInput.trim(), [incidentIdInput]);
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 text-slate-900 dark:bg-slate-950 dark:text-slate-50">
-      <div className="mx-auto w-full max-w-3xl space-y-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <h1 className="text-base font-semibold">Incident Analysis (Preview)</h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Enter an incident id to test the multi-agent analysis panel.
+    <div style={{ background: C.bg }} className="min-h-screen text-slate-100 p-6">
+      <div className="mx-auto w-full max-w-4xl space-y-4">
+        {/* Navigation header */}
+        <div className="flex items-center justify-between pb-2 border-b border-indigo-500/20">
+          <Link
+            href="/"
+            style={{
+              background: C.surface,
+              border: `1px solid ${C.border}`,
+              color: C.accent,
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono tracking-wider hover:brightness-125 transition"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>RETURN TO SOC OVERVIEW</span>
+          </Link>
+
+          <div className="flex items-center gap-2">
+            <Shield className="w-5 h-5 text-cyan-400" />
+            <span className="font-mono text-xs tracking-widest font-bold text-white">
+              CONTEXTA MULTI-AGENT CORRELATION
+            </span>
+          </div>
+        </div>
+
+        {/* Query Input Card */}
+        <div
+          style={{
+            background: C.card,
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: 16,
+          }}
+        >
+          <div className="text-white text-xs font-bold tracking-widest uppercase font-mono mb-1">
+            TARGET INCIDENT IDENTIFIER
+          </div>
+          <p style={{ color: C.muted, fontSize: 11 }}>
+            Input any active incident UUID or catalog reference to invoke the 5-agent parallel pipeline.
           </p>
 
           <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
             <input
               value={incidentIdInput}
               onChange={(e) => setIncidentIdInput(e.target.value)}
-              placeholder="INC-123"
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:focus:border-sky-500 dark:focus:ring-sky-900/40"
+              placeholder="e.g. 72289243-872d-48f1-9190-6faecfc821f0"
+              style={{
+                background: C.surface,
+                borderColor: C.border2,
+                color: C.text,
+              }}
+              className="w-full rounded border px-3 py-2 text-xs font-mono shadow-inner outline-none focus:border-cyan-400 transition"
             />
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Calls <span className="font-mono">POST /api/agents/analyze</span>
+            <div
+              style={{ color: C.dim }}
+              className="text-[11px] font-mono shrink-0 whitespace-nowrap"
+            >
+              Invokes <span className="text-cyan-400">POST /api/agents/analyze/{`{id}`}</span>
             </div>
           </div>
         </div>
@@ -41,9 +97,14 @@ function IncidentAnalysisContent() {
 
 export default function IncidentAnalysisPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-50 p-6 text-slate-900 dark:bg-slate-950 dark:text-slate-50" />}>
+    <Suspense
+      fallback={
+        <div style={{ background: C.bg }} className="min-h-screen p-6 text-slate-400 font-mono text-xs">
+          INITIALIZING TELEMETRY...
+        </div>
+      }
+    >
       <IncidentAnalysisContent />
     </Suspense>
   );
 }
-

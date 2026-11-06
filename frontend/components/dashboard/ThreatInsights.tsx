@@ -4,6 +4,23 @@ import { useState, useEffect } from "react";
 import { Brain, TrendingUp, Loader2 } from "lucide-react";
 import { cvesApi, type CVE } from "@/lib/api";
 
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  cyan: "#22D3EE",
+  indigo: "#6366F1",
+  purple: "#A78BFA",
+  green: "#22C55E",
+  warning: "#F59E0B",
+  red: "#EF4444",
+};
+
 interface Insight {
   title: string;
   confidence: number;
@@ -61,23 +78,30 @@ export default function ThreatInsights() {
   }, []);
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-4 transition-colors">
+    <div
+      style={{
+        background: C.card,
+        border: `1px solid ${C.border}`,
+        borderRadius: 8,
+        padding: 16,
+      }}
+    >
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center space-x-2">
           <Brain className="w-4 h-4 text-cyan-400" />
-          <h3 className="text-base font-semibold text-gray-900 dark:text-white">
-            Threat Intelligence (Trending CVEs)
+          <h3 style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1 }} className="uppercase font-mono">
+            THREAT INTELLIGENCE (TRENDING CVEs)
           </h3>
         </div>
-        {loading && <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />}
+        {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />}
       </div>
 
       {error ? (
-        <div className="p-3 text-xs text-red-400 bg-red-500/10 rounded border border-red-500/20">
+        <div className="p-3 text-xs text-red-400 bg-red-500/10 rounded border border-red-500/20 font-mono">
           {error}
         </div>
       ) : insights.length === 0 && !loading ? (
-        <div className="p-4 text-center text-xs text-gray-400">
+        <div className="p-4 text-center text-xs text-slate-400 font-mono">
           No trending threat intelligence at this time.
         </div>
       ) : (
@@ -85,27 +109,36 @@ export default function ThreatInsights() {
           {insights.map((insight, index) => (
             <div
               key={index}
-              className="border border-gray-200 dark:border-gray-700 rounded-md p-3 hover:border-cyan-500 transition-colors"
+              style={{
+                background: C.surface,
+                border: `1px solid ${C.border}`,
+                borderRadius: 6,
+              }}
+              className="p-3 hover:border-cyan-400/50 transition font-sans"
             >
               <div className="flex items-start justify-between mb-1">
-                <h4 className="text-xs font-semibold text-gray-900 dark:text-white font-mono">
+                <span className="text-xs font-bold text-amber-400 font-mono">
                   {insight.title}
-                </h4>
-                <div className="flex items-center space-x-1">
-                  <TrendingUp className="w-3 h-3 text-emerald-400" />
-                  <span className="text-xs font-semibold text-emerald-400">
-                    {insight.confidence}%
-                  </span>
+                </span>
+                <div className="flex items-center space-x-1 font-mono text-[11px] text-emerald-400">
+                  <TrendingUp className="w-3 h-3" />
+                  <span>{insight.confidence}% MATCH</span>
                 </div>
               </div>
-              <p className="text-xs text-gray-600 dark:text-gray-300 mb-2">
+              <p className="text-[11px] text-slate-300 mb-2 leading-relaxed">
                 {insight.description}
               </p>
               <div className="flex flex-wrap gap-1">
                 {insight.indicators.map((indicator, idx) => (
                   <span
                     key={idx}
-                    className="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 text-[10px] rounded font-mono"
+                    style={{
+                      background: "rgba(167,139,250,0.15)",
+                      border: "1px solid rgba(167,139,250,0.4)",
+                      color: "#A78BFA",
+                      fontFamily: "'JetBrains Mono', monospace",
+                    }}
+                    className="px-1.5 py-0.5 text-[9px] rounded font-bold uppercase tracking-wider"
                   >
                     {indicator}
                   </span>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo, startTransition } from "react";
+import { ShieldAlert, Server, BarChart3, Shield, Settings as SettingsIcon, AlertTriangle, CheckSquare } from "lucide-react";
 import IncidentAnalysisPanel from "@/components/dashboard/IncidentAnalysisPanel";
 import LedgerView from "@/components/dashboard/LedgerView";
 import RiskHeatmap from "@/components/dashboard/RiskHeatmap";
@@ -41,10 +42,10 @@ const C = {
 
 const NAV_ITEMS = [
   { id:"dashboard",  icon:"⬡", label:"SOC Overview" },
-  { id:"risks",      icon:"🔥", label:"Top Risks" },
-  { id:"alerts",     icon:"⚠", label:"Alerts Feed" },
-  { id:"actions",    icon:"☑", label:"Response Actions" },
-  { id:"assets",     icon:"📦", label:"Asset Inventory" },
+  { id:"risks",      icon: <ShieldAlert size={14} />, label:"Top Risks" },
+  { id:"alerts",     icon: <AlertTriangle size={14} />, label:"Alerts Feed" },
+  { id:"actions",    icon: <CheckSquare size={14} />, label:"Response Actions" },
+  { id:"assets",     icon: <Server size={14} />, label:"Asset Inventory" },
   { id:"sentinel",   icon:"◈", label:"Sentinel AI" },
   { id:"bwvs",       icon:"◎", label:"BWVS Scoring" },
   { id:"digital",    icon:"⬢", label:"Digital Twin" },
@@ -52,9 +53,9 @@ const NAV_ITEMS = [
   { id:"playbooks",  icon:"▶", label:"Response Playbooks" },
   { id:"agents",     icon:"◈", label:"Agents & Model Health" },
   { id:"blockchain", icon:"⬡", label:"Audit Ledger" },
-  { id:"reports",    icon:"📊", label:"Reports" },
-  { id:"executive",  icon:"🛡", label:"Executive View" },
-  { id:"settings",   icon:"⚙", label:"Settings" },
+  { id:"reports",    icon: <BarChart3 size={14} />, label:"Reports" },
+  { id:"executive",  icon: <Shield size={14} />, label:"Executive View" },
+  { id:"settings",   icon: <SettingsIcon size={14} />, label:"Settings" },
 ];
 
 const rnd = (a,b) => Math.random()*(b-a)+a;
@@ -441,7 +442,7 @@ function TopologyCanvas({ threats }) {
     { id:"db2",     label:"DB Replica",   x:400, y:330, color:C.yellow, type:"database" },
     { id:"int",     label:"Internal Net", x:300, y:420, color:C.purple, type:"network" },
     { id:"admin",   label:"Admin Host",   x:120, y:420, color:C.orange, type:"endpoint" },
-    { id:"attacker",label:"⚠ Threat",     x:300, y:-40, color:C.red,    type:"threat" },
+    { id:"attacker",label:"Active Threat", x:300, y:-40, color:C.red,   type:"threat" },
   ];
   const edges = [
     ["attacker","fw"],["fw","lb"],["lb","web1"],["lb","web2"],["lb","web3"],
@@ -808,7 +809,7 @@ export default function ContexaSOC() {
         setDiscussionMessages([{ agent:"analyst", message:"Analysis executed. Consensus generated.", timestamp:new Date().toLocaleTimeString() }]);
       }
     } catch(e) {
-      setDiscussionMessages([{ agent:"analyst", message:`⚠️ ${e?.message || "Analysis service unavailable."}`, timestamp:new Date().toLocaleTimeString() }]);
+      setDiscussionMessages([{ agent:"analyst", message:`[ERROR] ${e?.message || "Analysis service unavailable."}`, timestamp:new Date().toLocaleTimeString() }]);
     } finally {
       setDiscussionLoading(false);
     }
@@ -1020,7 +1021,7 @@ export default function ContexaSOC() {
               color:page===n.id?"#fff":C.muted, cursor:"pointer", textAlign:"left",
               fontSize:12, letterSpacing:1, transition:"all 0.15s",
             }}>
-              <span style={{ fontSize:14, color:page===n.id?C.accent:C.muted }}>{n.icon}</span>
+              <span style={{ fontSize:14, color:page===n.id?C.accent:C.muted, display:"inline-flex", alignItems:"center", justifyContent:"center", width:16, height:16, flexShrink:0 }}>{n.icon}</span>
               {n.label}
             </button>
           ))}
@@ -1406,7 +1407,7 @@ export default function ContexaSOC() {
                         <span style={{ color:c.cvss>=9?C.red:c.cvss>=7?C.orange:C.yellow, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace", fontSize:12, fontWeight:700 }}>{c.cvss}</span>
                         <MiniBar value={c.cvss} max={10} color={c.cvss>=9?C.red:c.cvss>=7?C.orange:C.yellow} height={3} />
                       </div>
-                      <span style={{ color:c.kev?C.red:C.muted, fontSize:12 }}>{c.kev?"⚠":"—"}</span>
+                      <span style={{ color:c.kev?C.red:C.muted, fontSize:10, fontWeight:700 }}>{c.kev?"KEV":"—"}</span>
                       <Badge label={c.severity} color={SEV_COLORS[c.severity]} />
                       <span style={{ color:C.muted, fontSize:10 }}>{c.desc}</span>
                     </div>

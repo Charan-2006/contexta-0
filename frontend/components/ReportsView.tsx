@@ -17,10 +17,28 @@ import {
   AreaChart,
   Area,
 } from "recharts";
-import { Download, FileText, TrendingUp } from "lucide-react";
+import { Download, FileText, BarChart3 } from "lucide-react";
+
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  cyan: "#22D3EE",
+  indigo: "#6366F1",
+  purple: "#A78BFA",
+  green: "#22C55E",
+  warning: "#F59E0B",
+  red: "#EF4444",
+};
+
+const PIE_COLORS = [C.cyan, C.purple, C.indigo, C.warning, C.green, C.red];
 
 export default function ReportsView() {
-  // Monthly Security Incidents Report
   const monthlyIncidents = [
     { month: "Jan", incidents: 32, resolved: 28, pending: 4 },
     { month: "Feb", incidents: 45, resolved: 38, pending: 7 },
@@ -30,110 +48,118 @@ export default function ReportsView() {
     { month: "Jun", incidents: 61, resolved: 54, pending: 7 },
   ];
 
-  // Vulnerability Distribution by Type
   const vulnerabilityTypes = [
-    { name: "SQL Injection", value: 28, percentage: 18 },
-    { name: "Cross-Site Scripting", value: 24, percentage: 15 },
-    { name: "Authentication Issues", value: 32, percentage: 20 },
-    { name: "Weak Encryption", value: 21, percentage: 14 },
-    { name: "API Security", value: 26, percentage: 16 },
-    { name: "Other", value: 30, percentage: 19 },
+    { name: "SQL Injection", value: 28 },
+    { name: "Cross-Site Scripting", value: 24 },
+    { name: "Auth Breakdown", value: 32 },
+    { name: "Weak Encryption", value: 21 },
+    { name: "API Security", value: 26 },
+    { name: "Other Anomaly", value: 30 },
   ];
 
-  // Compliance Status
   const complianceData = [
     { framework: "ISO 27001", compliant: 87, percentage: 87 },
     { framework: "GDPR", compliant: 92, percentage: 92 },
     { framework: "HIPAA", compliant: 79, percentage: 79 },
     { framework: "PCI-DSS", compliant: 84, percentage: 84 },
-    { framework: "SOC 2", compliant: 91, percentage: 91 },
+    { framework: "SOC 2 Type II", compliant: 91, percentage: 91 },
   ];
 
-  // Security Spending
   const spendingData = [
     { category: "Incident Response", amount: 245 },
-    { category: "Vulnerability Management", amount: 189 },
+    { category: "Vulnerability Mgmt", amount: 189 },
     { category: "Access Control", amount: 156 },
     { category: "Network Security", amount: 234 },
     { category: "Data Protection", amount: 178 },
-    { category: "Training & Awareness", amount: 92 },
+    { category: "Threat Intel Feeds", amount: 92 },
   ];
 
-  // Threat Activity Trend
   const threatTrend = [
-    { week: "W1", phishing: 42, malware: 18, ddos: 3, zero_day: 1 },
-    { week: "W2", phishing: 56, malware: 24, ddos: 5, zero_day: 1 },
-    { week: "W3", phishing: 38, malware: 19, ddos: 2, zero_day: 0 },
-    { week: "W4", phishing: 63, malware: 31, ddos: 7, zero_day: 2 },
-    { week: "W5", phishing: 48, malware: 22, ddos: 4, zero_day: 1 },
-    { week: "W6", phishing: 71, malware: 28, ddos: 6, zero_day: 1 },
+    { week: "Wk 1", phishing: 12, malware: 8, ddos: 4, zero_day: 1 },
+    { week: "Wk 2", phishing: 15, malware: 11, ddos: 6, zero_day: 2 },
+    { week: "Wk 3", phishing: 9, malware: 14, ddos: 5, zero_day: 1 },
+    { week: "Wk 4", phishing: 18, malware: 12, ddos: 8, zero_day: 3 },
+    { week: "Wk 5", phishing: 22, malware: 16, ddos: 7, zero_day: 2 },
+    { week: "Wk 6", phishing: 19, malware: 15, ddos: 9, zero_day: 4 },
   ];
 
-  // Risk Score Timeline
   const riskTimeline = [
-    { date: "Jan 1", score: 68 },
-    { date: "Jan 8", score: 71 },
-    { date: "Jan 15", score: 73 },
-    { date: "Jan 22", score: 69 },
-    { date: "Jan 29", score: 72 },
-    { date: "Feb 5", score: 75 },
-    { date: "Feb 12", score: 71 },
+    { date: "Day 1", score: 68 },
+    { date: "Day 5", score: 72 },
+    { date: "Day 10", score: 64 },
+    { date: "Day 15", score: 79 },
+    { date: "Day 20", score: 75 },
+    { date: "Day 25", score: 71 },
+    { date: "Day 30", score: 67 },
   ];
-
-  const COLORS = ["#DC2626", "#F59E0B", "#3B82F6", "#10B981", "#8B5CF6"];
 
   const reportCards = [
-    { title: "Total Incidents", value: "276", change: "+12%", trend: "up" },
-    {
-      title: "Vulnerabilities Found",
-      value: "156",
-      change: "-8%",
-      trend: "down",
-    },
-    {
-      title: "Avg Resolution Time",
-      value: "2.4 days",
-      change: "-5%",
-      trend: "down",
-    },
-    { title: "Compliance Score", value: "86.8%", change: "+3%", trend: "up" },
+    { title: "TOTAL INCIDENTS", value: "283", change: "↓ 12%", trend: "down", color: C.cyan },
+    { title: "AVG RESOLUTION TIME", value: "4.2h", change: "↓ 18%", trend: "down", color: C.green },
+    { title: "CRITICAL VULNS", value: "18", change: "↑ 3", trend: "up", color: C.red },
+    { title: "COMPLIANCE INDEX", value: "86.6%", change: "↑ 2.4%", trend: "up", color: C.purple },
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-            Security Reports & Analytics
-          </h1>
-          <p className="text-sm text-gray-600 dark:text-white mt-1">
-            Comprehensive security metrics and threat intelligence (Jan - Jun
-            2024)
+          <div className="text-white text-base font-bold tracking-widest uppercase flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-purple-400" /> SECURITY REPORTS & ANALYTICS INTELLIGENCE
+          </div>
+          <p style={{ color: C.muted, fontSize: 11 }} className="mt-0.5">
+            Comprehensive telemetry summaries and executive risk vectors
           </p>
         </div>
-        <button className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-md hover:bg-primary-dark transition-colors">
-          <Download size={18} />
-          Export All Reports
+        <button
+          onClick={() => alert("Report generation compiled. Ledger export ready.")}
+          style={{
+            background: `${C.accent}22`,
+            border: `1px solid ${C.accent}55`,
+            color: C.accent,
+          }}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition"
+        >
+          <Download size={14} />
+          <span>EXPORT ALL REPORTS</span>
         </button>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-4 gap-3">
         {reportCards.map((card, idx) => (
           <div
             key={idx}
-            className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-4"
+            style={{
+              background: C.card,
+              border: `1px solid ${C.border}`,
+              borderRadius: 8,
+              padding: 14,
+            }}
           >
-            <h3 className="text-sm font-medium text-gray-600 dark:text-white mb-2">
+            <div style={{ color: C.muted, fontSize: 10, letterSpacing: 1.5, fontWeight: 700 }}>
               {card.title}
-            </h3>
-            <div className="flex items-end justify-between">
-              <div className="text-2xl font-bold text-gray-900 dark:text-white">
+            </div>
+            <div className="flex items-baseline justify-between mt-2">
+              <div
+                style={{
+                  color: card.color,
+                  fontSize: 24,
+                  fontWeight: 700,
+                  fontFamily: "'JetBrains Mono', monospace",
+                  lineHeight: 1,
+                }}
+              >
                 {card.value}
               </div>
               <div
-                className={`text-sm font-semibold flex items-center gap-1 ${card.trend === "up" ? "text-green-600" : "text-red-600"}`}
+                style={{
+                  color: card.trend === "up" && card.color === C.red ? C.red : C.green,
+                  fontSize: 11,
+                  fontFamily: "'JetBrains Mono', monospace",
+                  fontWeight: 600,
+                }}
               >
                 {card.change}
               </div>
@@ -143,194 +169,234 @@ export default function ReportsView() {
       </div>
 
       {/* Main Charts Grid */}
-      <div className="grid grid-cols-2 gap-6">
+      <div className="grid grid-cols-2 gap-4">
         {/* Monthly Incidents */}
-        <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6">
-          <h2 className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-            Monthly Security Incidents
-          </h2>
-          <ResponsiveContainer width="100%" height={300}>
+        <div
+          style={{
+            background: C.card,
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: 16,
+          }}
+        >
+          <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
+            MONTHLY SECURITY INCIDENTS (TRIAGE VS RESOLVED)
+          </div>
+          <ResponsiveContainer width="100%" height={260}>
             <BarChart data={monthlyIncidents}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-              <XAxis dataKey="month" stroke="#6B7280" />
-              <YAxis stroke="#6B7280" />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(99,102,241,0.15)" />
+              <XAxis dataKey="month" stroke="#7F93B8" fontSize={11} tickLine={false} />
+              <YAxis stroke="#7F93B8" fontSize={11} tickLine={false} />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "#fff",
-                  border: "1px solid #E5E7EB",
-                  borderRadius: "4px",
+                  backgroundColor: C.surface,
+                  border: `1px solid ${C.border2}`,
+                  borderRadius: "6px",
+                  color: C.text,
+                  fontSize: "11px",
+                  fontFamily: "'JetBrains Mono', monospace",
                 }}
               />
-              <Legend />
-              <Bar dataKey="incidents" fill="#3B82F6" radius={[8, 8, 0, 0]} />
-              <Bar dataKey="resolved" fill="#10B981" radius={[8, 8, 0, 0]} />
-              <Bar dataKey="pending" fill="#F59E0B" radius={[8, 8, 0, 0]} />
+              <Legend wrapperStyle={{ fontSize: 11, color: C.muted }} />
+              <Bar dataKey="incidents" name="Incidents" fill={C.indigo} radius={[4, 4, 0, 0]} />
+              <Bar dataKey="resolved" name="Resolved" fill={C.green} radius={[4, 4, 0, 0]} />
+              <Bar dataKey="pending" name="Pending" fill={C.warning} radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
 
         {/* Vulnerability Distribution */}
-        <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6">
-          <h2 className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-            Vulnerability Distribution by Type
-          </h2>
-          <ResponsiveContainer width="100%" height={300}>
+        <div
+          style={{
+            background: C.card,
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: 16,
+          }}
+        >
+          <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
+            VULNERABILITY DISTRIBUTION BY EXPLOIT VETOR
+          </div>
+          <ResponsiveContainer width="100%" height={260}>
             <PieChart>
               <Pie
                 data={vulnerabilityTypes}
                 cx="50%"
                 cy="50%"
                 labelLine={false}
-                label={({ name, value }) => `${name}: ${value}`}
-                outerRadius={80}
-                fill="#8884d8"
+                outerRadius={85}
                 dataKey="value"
               >
                 {vulnerabilityTypes.map((entry, index) => (
                   <Cell
                     key={`cell-${index}`}
-                    fill={COLORS[index % COLORS.length]}
+                    fill={PIE_COLORS[index % PIE_COLORS.length]}
                   />
                 ))}
               </Pie>
-              <Tooltip />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: C.surface,
+                  border: `1px solid ${C.border2}`,
+                  borderRadius: "6px",
+                  color: C.text,
+                  fontSize: "11px",
+                  fontFamily: "'JetBrains Mono', monospace",
+                }}
+              />
+              <Legend wrapperStyle={{ fontSize: 11, color: C.muted }} />
             </PieChart>
           </ResponsiveContainer>
         </div>
       </div>
 
       {/* Threat Activity Trends */}
-      <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6">
-        <h2 className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-          Threat Activity Trends (Last 6 Weeks)
-        </h2>
-        <ResponsiveContainer width="100%" height={350}>
+      <div
+        style={{
+          background: C.card,
+          border: `1px solid ${C.border}`,
+          borderRadius: 8,
+          padding: 16,
+        }}
+      >
+        <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
+          THREAT ACTIVITY TRENDS (LAST 6 WEEKS)
+        </div>
+        <ResponsiveContainer width="100%" height={260}>
           <AreaChart data={threatTrend}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-            <XAxis dataKey="week" stroke="#6B7280" />
-            <YAxis stroke="#6B7280" />
+            <CartesianGrid strokeDasharray="3 3" stroke="rgba(99,102,241,0.15)" />
+            <XAxis dataKey="week" stroke="#7F93B8" fontSize={11} tickLine={false} />
+            <YAxis stroke="#7F93B8" fontSize={11} tickLine={false} />
             <Tooltip
               contentStyle={{
-                backgroundColor: "#fff",
-                border: "1px solid #E5E7EB",
-                borderRadius: "4px",
+                backgroundColor: C.surface,
+                border: `1px solid ${C.border2}`,
+                borderRadius: "6px",
+                color: C.text,
+                fontSize: "11px",
+                fontFamily: "'JetBrains Mono', monospace",
               }}
             />
-            <Legend />
+            <Legend wrapperStyle={{ fontSize: 11, color: C.muted }} />
             <Area
               type="monotone"
               dataKey="phishing"
+              name="Phishing"
               stackId="1"
-              stroke="#DC2626"
-              fill="#DC2626"
-              fillOpacity={0.6}
+              stroke={C.red}
+              fill={C.red}
+              fillOpacity={0.4}
             />
             <Area
               type="monotone"
               dataKey="malware"
+              name="Malware"
               stackId="1"
-              stroke="#F59E0B"
-              fill="#F59E0B"
-              fillOpacity={0.6}
+              stroke={C.warning}
+              fill={C.warning}
+              fillOpacity={0.4}
             />
             <Area
               type="monotone"
               dataKey="ddos"
+              name="DDoS"
               stackId="1"
-              stroke="#3B82F6"
-              fill="#3B82F6"
-              fillOpacity={0.6}
+              stroke={C.cyan}
+              fill={C.cyan}
+              fillOpacity={0.4}
             />
             <Area
               type="monotone"
               dataKey="zero_day"
+              name="Zero-Day"
               stackId="1"
-              stroke="#8B5CF6"
-              fill="#8B5CF6"
-              fillOpacity={0.6}
+              stroke={C.purple}
+              fill={C.purple}
+              fillOpacity={0.4}
             />
           </AreaChart>
         </ResponsiveContainer>
       </div>
 
-      {/* Risk Score Timeline */}
-      <div className="grid grid-cols-3 gap-6">
-        {/* Risk Score */}
-        <div className="col-span-2 bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6">
-          <h2 className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-            Organizational Risk Score Trend
-          </h2>
-          <ResponsiveContainer width="100%" height={250}>
+      {/* Risk Score & Report Documents */}
+      <div className="grid grid-cols-3 gap-4">
+        {/* Risk Score Trend */}
+        <div
+          className="col-span-2"
+          style={{
+            background: C.card,
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: 16,
+          }}
+        >
+          <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
+            ORGANIZATIONAL RISK SCORE VELOCITY
+          </div>
+          <ResponsiveContainer width="100%" height={220}>
             <LineChart data={riskTimeline}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-              <XAxis dataKey="date" stroke="#6B7280" />
-              <YAxis stroke="#6B7280" domain={[0, 100]} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(99,102,241,0.15)" />
+              <XAxis dataKey="date" stroke="#7F93B8" fontSize={11} tickLine={false} />
+              <YAxis stroke="#7F93B8" domain={[0, 100]} fontSize={11} tickLine={false} />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "#fff",
-                  border: "1px solid #E5E7EB",
-                  borderRadius: "4px",
+                  backgroundColor: C.surface,
+                  border: `1px solid ${C.border2}`,
+                  borderRadius: "6px",
+                  color: C.text,
+                  fontSize: "11px",
+                  fontFamily: "'JetBrains Mono', monospace",
                 }}
               />
               <Line
                 type="monotone"
                 dataKey="score"
-                stroke="#3B82F6"
-                strokeWidth={3}
-                dot={{ fill: "#3B82F6", r: 5 }}
-                activeDot={{ r: 7 }}
+                name="BWVS Score"
+                stroke={C.cyan}
+                strokeWidth={2.5}
+                dot={{ fill: C.cyan, r: 4 }}
+                activeDot={{ r: 6 }}
               />
             </LineChart>
           </ResponsiveContainer>
         </div>
 
         {/* Report Documents */}
-        <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6">
-          <h2 className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-            Report Documents
-          </h2>
-          <div className="space-y-3">
+        <div
+          style={{
+            background: C.card,
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: 16,
+          }}
+        >
+          <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
+            REPORT DOCUMENTS
+          </div>
+          <div className="space-y-2">
             {[
-              {
-                name: "Quarterly Security Audit",
-                date: "Jan 31, 2024",
-                size: "4.2 MB",
-              },
-              {
-                name: "Incident Response Report",
-                date: "Jan 29, 2024",
-                size: "2.8 MB",
-              },
-              {
-                name: "Vulnerability Assessment",
-                date: "Jan 27, 2024",
-                size: "3.5 MB",
-              },
-              {
-                name: "Compliance Status Update",
-                date: "Jan 25, 2024",
-                size: "1.9 MB",
-              },
-              {
-                name: "Threat Intelligence Brief",
-                date: "Jan 24, 2024",
-                size: "2.1 MB",
-              },
+              { name: "Quarterly Security Audit", date: "Jan 31, 2026", size: "4.2 MB" },
+              { name: "Incident Response Log", date: "Jan 29, 2026", size: "2.8 MB" },
+              { name: "Vulnerability Assessment", date: "Jan 27, 2026", size: "3.5 MB" },
+              { name: "Compliance Status Update", date: "Jan 25, 2026", size: "1.9 MB" },
+              { name: "Threat Intelligence Brief", date: "Jan 24, 2026", size: "2.1 MB" },
             ].map((doc, idx) => (
               <div
                 key={idx}
-                className="flex items-start gap-3 p-3 border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-50 cursor-pointer transition-colors"
+                style={{
+                  background: C.surface,
+                  border: `1px solid ${C.border}`,
+                  borderRadius: 6,
+                }}
+                className="flex items-center gap-2.5 p-2.5 hover:border-cyan-400/40 cursor-pointer transition"
               >
-                <FileText
-                  size={18}
-                  className="text-blue-500 flex-shrink-0 mt-1"
-                />
+                <FileText size={16} className="text-cyan-400 flex-shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
+                  <p className="text-xs font-semibold text-white truncate">
                     {doc.name}
                   </p>
-                  <p className="text-xs text-gray-500">
-                    {doc.date} • {doc.size}
+                  <p className="text-[10px] text-slate-400 font-mono">
+                    {doc.date} · {doc.size}
                   </p>
                 </div>
               </div>
@@ -340,89 +406,39 @@ export default function ReportsView() {
       </div>
 
       {/* Compliance Framework Status */}
-      <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6">
-        <h2 className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-          Compliance Framework Status
-        </h2>
-        <div className="space-y-4">
+      <div
+        style={{
+          background: C.card,
+          border: `1px solid ${C.border}`,
+          borderRadius: 8,
+          padding: 16,
+        }}
+      >
+        <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
+          REGULATORY COMPLIANCE FRAMEWORK STATUS
+        </div>
+        <div className="space-y-3">
           {complianceData.map((framework, idx) => (
-            <div
-              key={idx}
-              className="border-b border-gray-100 pb-3 last:border-b-0"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="font-medium text-gray-900 dark:text-white">
+            <div key={idx} className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-200">
                   {framework.framework}
-                </h3>
-                <span className="text-sm font-semibold text-gray-700 dark:text-white">
+                </span>
+                <span className="text-xs font-mono font-bold text-cyan-400">
                   {framework.percentage}%
                 </span>
               </div>
-              <div className="w-full bg-gray-200 rounded-full h-2">
+              <div style={{ background: C.surface }} className="w-full rounded-full h-1.5 overflow-hidden">
                 <div
-                  className="bg-gradient-to-r from-green-400 to-green-600 h-2 rounded-full transition-all"
-                  style={{ width: `${framework.percentage}%` }}
-                ></div>
+                  className="h-1.5 rounded-full transition-all"
+                  style={{
+                    width: `${framework.percentage}%`,
+                    background: `linear-gradient(90deg, ${C.cyan}, ${C.green})`,
+                  }}
+                />
               </div>
             </div>
           ))}
-        </div>
-      </div>
-
-      {/* Security Spending */}
-      <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6">
-        <h2 className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-          Annual Security Spending Breakdown ($K)
-        </h2>
-        <ResponsiveContainer width="100%" height={300}>
-          <BarChart
-            data={spendingData}
-            layout="vertical"
-            margin={{ top: 5, right: 30, left: 200, bottom: 5 }}
-          >
-            <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-            <XAxis type="number" stroke="#6B7280" />
-            <YAxis
-              dataKey="category"
-              type="category"
-              stroke="#6B7280"
-              width={190}
-              tick={{ fontSize: 12 }}
-            />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: "#fff",
-                border: "1px solid #E5E7EB",
-                borderRadius: "4px",
-              }}
-            />
-            <Bar dataKey="amount" fill="#10B981" radius={[0, 8, 8, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Summary Statistics */}
-      <div className="grid grid-cols-3 gap-6">
-        <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-md border border-blue-200 p-6">
-          <h3 className="font-semibold text-gray-900 dark:text-white mb-2">
-            Mean Time to Detect (MTTD)
-          </h3>
-          <p className="text-3xl font-bold text-blue-600">4.2 hrs</p>
-          <p className="text-xs text-gray-600 dark:text-white mt-2">Industry avg: 7.4 hrs</p>
-        </div>
-        <div className="bg-gradient-to-br from-green-50 to-green-100 rounded-md border border-green-200 p-6">
-          <h3 className="font-semibold text-gray-900 dark:text-white mb-2">
-            Mean Time to Response (MTTR)
-          </h3>
-          <p className="text-3xl font-bold text-green-600">1.8 hrs</p>
-          <p className="text-xs text-gray-600 dark:text-white mt-2">Industry avg: 2.1 hrs</p>
-        </div>
-        <div className="bg-gradient-to-br from-purple-50 to-purple-100 rounded-md border border-purple-200 p-6">
-          <h3 className="font-semibold text-gray-900 dark:text-white mb-2">
-            Threat Intel Sources
-          </h3>
-          <p className="text-3xl font-bold text-purple-600">23</p>
-          <p className="text-xs text-gray-600 dark:text-white mt-2">Active monitoring feeds</p>
         </div>
       </div>
     </div>

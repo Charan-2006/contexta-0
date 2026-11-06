@@ -1,34 +1,61 @@
+"use client";
+
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  accent: "#22D3EE",
+  warning: "#F59E0B",
+  red: "#EF4444",
+};
+
 export default function DepartmentHeatmap() {
   const departments = [
-    { name: 'Finance', risk: 92, incidents: 8, color: 'bg-red-500', textColor: 'text-black' },
-    { name: 'IT Operations', risk: 87, incidents: 12, color: 'bg-orange-500', textColor: 'text-black' },
-    { name: 'HR', risk: 76, incidents: 5, color: 'bg-yellow-400', textColor: 'text-black' },
-  ]
+    { name: "Finance & Payroll", risk: 92, incidents: 8, color: C.red },
+    { name: "Cloud & DevSecOps", risk: 87, incidents: 12, color: C.warning },
+    { name: "Corporate HR/Legal", risk: 76, incidents: 5, color: C.accent },
+  ];
 
   return (
-    <div className="glass border border-white/10 dark:border-gray-700 rounded-xl p-4 hover:border-orange-500/30 transition-all group relative overflow-hidden bg-white dark:bg-gray-800">
-      <div className="absolute inset-0 bg-gradient-to-br from-orange-500/5 to-red-500/5 opacity-0 group-hover:opacity-100 transition-opacity"></div>
-      <h3 className="text-base font-semibold text-black dark:text-white mb-3 relative z-10">Department Risk Heatmap</h3>
-      <div className="space-y-2.5 relative z-10">
+    <div
+      style={{
+        background: C.card,
+        border: `1px solid ${C.border}`,
+        borderRadius: 8,
+        padding: 16,
+      }}
+    >
+      <h3 style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1 }} className="uppercase font-mono mb-3">
+        DEPARTMENT RISK CONCENTRATION
+      </h3>
+      <div className="space-y-3 font-mono">
         {departments.map((dept, index) => (
-          <div key={index} className="flex items-center space-x-2">
-            <div className="w-24 text-xs font-medium text-black dark:text-white truncate">
+          <div key={index} className="flex items-center space-x-2 text-xs">
+            <div className="w-28 text-slate-300 font-sans truncate text-xs">
               {dept.name}
             </div>
-            <div className="flex-1 bg-gray-700/30 dark:bg-gray-700 rounded-full h-7 relative overflow-hidden border border-gray-600/30 dark:border-gray-600">
+            <div
+              style={{ background: C.surface, borderColor: C.border }}
+              className="flex-1 rounded-full h-5 relative overflow-hidden border"
+            >
               <div
-                className={`${dept.color} h-full rounded-full flex items-center justify-end pr-2 transition-all relative overflow-hidden`}
-                style={{ width: `${dept.risk}%` }}
+                className="h-full rounded-full flex items-center justify-end pr-2 transition-all"
+                style={{
+                  width: `${dept.risk}%`,
+                  background: dept.color,
+                }}
               >
-                <span className={`${dept.textColor} text-xs font-bold relative z-10`}>{dept.risk}</span>
+                <span className="text-[10px] font-bold text-black">{dept.risk}</span>
               </div>
             </div>
-            <div className="w-16 text-xs text-black dark:text-white text-right">
+            <div className="w-14 text-slate-400 text-right text-[11px]">
               {dept.incidents} inc
             </div>
           </div>
         ))}
       </div>
     </div>
-  )
+  );
 }

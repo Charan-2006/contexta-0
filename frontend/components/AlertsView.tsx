@@ -15,6 +15,23 @@ import {
 import { incidentsApi, agentsApi, type Incident } from "@/lib/api";
 import AgentDiscussionModal from "./AgentDiscussionModal";
 
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  cyan: "#22D3EE",
+  indigo: "#6366F1",
+  purple: "#A78BFA",
+  green: "#22C55E",
+  warning: "#F59E0B",
+  red: "#EF4444",
+};
+
 interface AgentMessage {
   agent: "analyst" | "intel" | "forensics" | "business" | "response";
   message: string;
@@ -59,14 +76,14 @@ export default function AlertsView() {
   const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([]);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
 
-  // Create incident modal
+  // New incident modal
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
   const [newIncident, setNewIncident] = useState({
     title: "",
-    description: "",
     severity: "high",
     incident_type: "malware",
+    description: "",
   });
 
   const fetchIncidents = async (isRefresh = false) => {
@@ -75,12 +92,12 @@ export default function AlertsView() {
       else setLoading(true);
       setError(null);
 
-      const data = await incidentsApi.list({ page_size: 50 });
-      setIncidents(data || []);
+      const response = await incidentsApi.list({ page_size: 50 });
+      setIncidents(response || []);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load alerts";
+      const msg = err instanceof Error ? err.message : "Failed to load incidents";
       setError(msg);
-      console.error("Alerts API error:", err);
+      console.error("Incidents API error:", err);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -97,19 +114,19 @@ export default function AlertsView() {
     try {
       await incidentsApi.create({
         title: newIncident.title,
-        description: `[${newIncident.incident_type}] ${newIncident.description}`,
         severity: newIncident.severity,
+        description: `[${newIncident.incident_type.toUpperCase()}] ${newIncident.description}`,
       });
       setIsCreateOpen(false);
       setNewIncident({
         title: "",
-        description: "",
         severity: "high",
         incident_type: "malware",
+        description: "",
       });
       await fetchIncidents(true);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to create incident");
+      alert(err instanceof Error ? err.message : "Failed to report incident");
     } finally {
       setCreateLoading(false);
     }
@@ -180,17 +197,16 @@ export default function AlertsView() {
     return inc.severity?.toLowerCase() === severityFilter.toLowerCase();
   });
 
-  const getSeverityBadge = (severity: string) => {
-    const s = severity?.toLowerCase();
-    switch (s) {
+  const getSeverityColor = (s: string) => {
+    switch (s?.toLowerCase()) {
       case "critical":
-        return "bg-red-500/20 text-red-400 border border-red-500/40";
+        return C.red;
       case "high":
-        return "bg-amber-500/20 text-amber-400 border border-amber-500/40";
+        return C.warning;
       case "medium":
-        return "bg-blue-500/20 text-blue-400 border border-blue-500/40";
+        return C.cyan;
       default:
-        return "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40";
+        return C.green;
     }
   };
 
@@ -199,161 +215,203 @@ export default function AlertsView() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-3">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-            Real-Time Alert Feed & Incidents
-          </h1>
+          <div className="text-white text-base font-bold tracking-widest uppercase flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400" /> REAL-TIME ALERT FEED & INCIDENTS
+          </div>
           {loading && (
-            <Loader2 className="w-5 h-5 animate-spin text-cyan-400" />
+            <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
           )}
         </div>
         <div className="flex items-center space-x-2">
           <button
             onClick={() => fetchIncidents(true)}
             disabled={refreshing || loading}
-            className="px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition flex items-center space-x-2"
+            style={{
+              background: C.surface,
+              border: `1px solid ${C.border}`,
+              color: C.muted,
+            }}
+            className="px-3 py-1.5 rounded text-xs font-mono tracking-wider hover:text-white hover:border-cyan-400 transition flex items-center space-x-1.5"
           >
             <RefreshCw
-              className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
+              className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-cyan-400" : ""}`}
             />
-            <span>Refresh</span>
+            <span>REFRESH</span>
           </button>
           <select
             value={severityFilter}
             onChange={(e) => setSeverityFilter(e.target.value)}
-            className="px-3 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md text-sm text-gray-700 dark:text-gray-300"
+            style={{
+              background: C.card,
+              border: `1px solid ${C.border}`,
+              color: C.text,
+            }}
+            className="px-2.5 py-1.5 rounded text-xs font-mono focus:outline-none focus:border-cyan-400"
           >
-            <option value="all">All Severities</option>
-            <option value="critical">Critical</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
+            <option value="all">ALL SEVERITIES</option>
+            <option value="critical">CRITICAL ONLY</option>
+            <option value="high">HIGH ONLY</option>
+            <option value="medium">MEDIUM ONLY</option>
+            <option value="low">LOW ONLY</option>
           </select>
           <button
             onClick={() => setIsCreateOpen(true)}
-            className="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-md text-sm font-medium transition flex items-center space-x-1"
+            style={{
+              background: `${C.accent}22`,
+              border: `1px solid ${C.accent}55`,
+              color: C.accent,
+            }}
+            className="px-3 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition flex items-center space-x-1"
           >
-            <Plus className="w-4 h-4" />
-            <span>Report Incident</span>
+            <Plus className="w-3.5 h-3.5" />
+            <span>REPORT INCIDENT</span>
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 flex items-center justify-between">
+        <div
+          style={{
+            background: "rgba(239,68,68,0.12)",
+            border: "1px solid rgba(239,68,68,0.35)",
+            color: "#EF4444",
+          }}
+          className="p-3 rounded text-xs flex items-center justify-between font-mono"
+        >
           <span>{error}</span>
           <button
             onClick={() => fetchIncidents(true)}
-            className="text-sm underline hover:text-red-300"
+            className="underline hover:text-red-300 ml-4"
           >
-            Retry
+            RETRY
           </button>
         </div>
       )}
 
       {/* Incidents Table */}
-      <div className="bg-white dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 p-6 transition-colors">
+      <div
+        style={{
+          background: C.card,
+          border: `1px solid ${C.border}`,
+          borderRadius: 8,
+          overflow: "hidden",
+        }}
+      >
         {loading && incidents.length === 0 ? (
-          <div className="p-12 text-center text-gray-500 flex flex-col items-center">
-            <Loader2 className="w-8 h-8 animate-spin text-cyan-500 mb-2" />
-            Loading incidents...
+          <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center font-mono text-xs">
+            <Loader2 className="w-6 h-6 animate-spin text-cyan-400 mb-2" />
+            SYNCHRONIZING INCIDENTS FEED...
           </div>
         ) : filteredIncidents.length === 0 ? (
-          <div className="p-12 text-center text-gray-500">
-            <AlertCircle className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-            <p className="text-base font-medium">No alerts matching filter.</p>
-            <p className="text-sm text-gray-400 mt-1">System is healthy or try selecting a different severity filter.</p>
+          <div className="p-12 text-center text-slate-400 font-mono">
+            <AlertCircle className="w-10 h-10 text-slate-500 mx-auto mb-2 opacity-60" />
+            <p className="text-sm font-semibold text-slate-300">NO ACTIVE ALERTS</p>
+            <p className="text-xs text-slate-500 mt-1">All telemetry normal or adjust severity filter.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b-2 border-gray-200 dark:border-gray-700">
-                  <th className="text-left py-3 px-3 font-semibold text-gray-700 dark:text-white">
-                    Severity
-                  </th>
-                  <th className="text-left py-3 px-3 font-semibold text-gray-700 dark:text-white">
-                    Incident Title
-                  </th>
-                  <th className="text-left py-3 px-3 font-semibold text-gray-700 dark:text-white">
-                    Type
-                  </th>
-                  <th className="text-left py-3 px-3 font-semibold text-gray-700 dark:text-white">
-                    Status
-                  </th>
-                  <th className="text-left py-3 px-3 font-semibold text-gray-700 dark:text-white">
-                    Reported
-                  </th>
-                  <th className="text-right py-3 px-3 font-semibold text-gray-700 dark:text-white">
-                    Actions
-                  </th>
+            <table className="w-full text-left">
+              <thead
+                style={{
+                  background: C.surface,
+                  borderBottom: `1px solid ${C.border}`,
+                }}
+              >
+                <tr>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>SEVERITY</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>INCIDENT TITLE</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>TYPE</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>STATUS</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>REPORTED</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>ACTIONS</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y" style={{ borderColor: "rgba(99,102,241,0.15)" }}>
                 {filteredIncidents.map((incident) => {
                   const Icon = getIconForSeverity(incident.severity);
                   const isClosed = incident.status === "closed" || incident.status === "resolved";
+                  const sevColor = getSeverityColor(incident.severity);
+
                   return (
                     <tr
                       key={incident.id}
-                      className="border-b border-gray-100 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+                      className="hover:bg-indigo-950/20 transition-colors"
                     >
-                      <td className="py-4 px-3">
+                      <td className="px-4 py-3">
                         <span
-                          className={`px-2 py-1 rounded text-xs font-semibold uppercase ${getSeverityBadge(
-                            incident.severity,
-                          )}`}
+                          style={{
+                            background: sevColor + "18",
+                            border: `1px solid ${sevColor}55`,
+                            color: sevColor,
+                            fontFamily: "'JetBrains Mono', monospace",
+                          }}
+                          className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"
                         >
                           {incident.severity}
                         </span>
                       </td>
-                      <td className="py-4 px-3">
-                        <div className="flex items-center space-x-2">
-                          <Icon className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                      <td className="px-4 py-3">
+                        <div className="flex items-center space-x-2.5">
+                          <Icon className="w-4 h-4 flex-shrink-0" style={{ color: sevColor }} />
                           <div>
-                            <span className="text-gray-800 dark:text-white font-medium block">
+                            <span className="text-white text-xs font-semibold block">
                               {incident.title}
                             </span>
-                            <span className="text-xs text-gray-500 font-mono">
+                            <span className="text-[10px] text-slate-500 font-mono">
                               {incident.id}
                             </span>
                           </div>
                         </div>
                       </td>
-                      <td className="py-4 px-3 text-gray-600 dark:text-gray-300 font-mono text-xs">
+                      <td className="px-4 py-3 text-xs font-mono text-indigo-300">
                         {incident.incident_type || "security_alert"}
                       </td>
-                      <td className="py-4 px-3">
-                        <span className={`text-xs font-semibold px-2 py-0.5 rounded ${
-                          isClosed
-                            ? "bg-gray-700 text-gray-300"
-                            : "bg-emerald-950 text-emerald-400 border border-emerald-800"
-                        }`}>
+                      <td className="px-4 py-3">
+                        <span
+                          style={{
+                            background: isClosed ? "rgba(127,147,184,0.12)" : "rgba(34,197,94,0.12)",
+                            border: `1px solid ${isClosed ? C.border : "rgba(34,197,94,0.4)"}`,
+                            color: isClosed ? C.dim : C.green,
+                            fontFamily: "'JetBrains Mono', monospace",
+                          }}
+                          className="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider"
+                        >
                           {incident.status}
                         </span>
                       </td>
-                      <td className="py-4 px-3 text-gray-600 dark:text-gray-400 text-xs">
+                      <td className="px-4 py-3 text-xs text-slate-400 font-mono">
                         {incident.created_at ? formatTimeAgo(incident.created_at) : "N/A"}
                       </td>
-                      <td className="py-4 px-3 text-right space-x-2">
+                      <td className="px-4 py-3 text-right space-x-2 font-mono">
                         <button
                           onClick={() => handleAnalyze(incident)}
                           disabled={analyzingId === incident.id}
-                          className="px-3 py-1 bg-cyan-600 hover:bg-cyan-700 text-white rounded text-xs font-medium transition inline-flex items-center space-x-1"
+                          style={{
+                            background: `${C.accent}18`,
+                            border: `1px solid ${C.accent}55`,
+                            color: C.accent,
+                          }}
+                          className="px-2.5 py-1 rounded text-[11px] font-semibold hover:brightness-125 transition inline-flex items-center space-x-1"
                         >
                           {analyzingId === incident.id ? (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           ) : (
                             <Bot className="w-3 h-3" />
                           )}
-                          <span>Analyze</span>
+                          <span>AI ANALYZE</span>
                         </button>
                         {!isClosed && (
                           <button
                             onClick={() => handleCloseIncident(incident.id, incident.title)}
-                            className="px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded text-xs font-medium transition inline-flex items-center space-x-1"
+                            style={{
+                              background: "rgba(34,197,94,0.15)",
+                              border: "1px solid rgba(34,197,94,0.5)",
+                              color: "#22C55E",
+                            }}
+                            className="px-2.5 py-1 rounded text-[11px] font-semibold hover:brightness-125 transition inline-flex items-center space-x-1"
                           >
                             <CheckCircle className="w-3 h-3" />
-                            <span>Resolve</span>
+                            <span>RESOLVE</span>
                           </button>
                         )}
                       </td>
@@ -368,35 +426,57 @@ export default function AlertsView() {
 
       {/* Report Incident Modal */}
       {isCreateOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-md shadow-2xl text-white">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-lg font-bold">Report Security Incident</h3>
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div
+            style={{
+              background: C.surface,
+              border: `1px solid ${C.border2}`,
+              boxShadow: "0 0 30px rgba(34,211,238,0.12)",
+            }}
+            className="rounded-xl p-5 w-full max-w-md text-white font-sans"
+          >
+            <div className="flex justify-between items-center mb-4 pb-3 border-b border-indigo-500/25">
+              <h3 className="text-sm font-bold tracking-wider uppercase text-white font-mono flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400" />
+                REPORT SECURITY INCIDENT
+              </h3>
               <button
                 onClick={() => setIsCreateOpen(false)}
-                className="text-gray-400 hover:text-white"
+                className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800 transition"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
             <form onSubmit={handleCreateIncident} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">Incident Title</label>
+                <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                  INCIDENT TITLE
+                </label>
                 <input
                   type="text"
                   required
                   value={newIncident.title}
                   onChange={(e) => setNewIncident({ ...newIncident, title: e.target.value })}
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                  style={{
+                    background: C.card,
+                    borderColor: C.border,
+                  }}
+                  className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                   placeholder="e.g. Unauthorized Privileged Access Detected"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">Severity</label>
+                <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                  SEVERITY LEVEL
+                </label>
                 <select
                   value={newIncident.severity}
                   onChange={(e) => setNewIncident({ ...newIncident, severity: e.target.value })}
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                  style={{
+                    background: C.card,
+                    borderColor: C.border,
+                  }}
+                  className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                 >
                   <option value="critical">Critical</option>
                   <option value="high">High</option>
@@ -405,11 +485,17 @@ export default function AlertsView() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">Incident Type</label>
+                <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                  INCIDENT CLASSIFICATION
+                </label>
                 <select
                   value={newIncident.incident_type}
                   onChange={(e) => setNewIncident({ ...newIncident, incident_type: e.target.value })}
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                  style={{
+                    background: C.card,
+                    borderColor: C.border,
+                  }}
+                  className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                 >
                   <option value="malware">Malware / Ransomware</option>
                   <option value="brute_force">Brute Force</option>
@@ -419,30 +505,45 @@ export default function AlertsView() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">Description</label>
+                <label className="block text-[11px] font-mono tracking-wider text-slate-300 mb-1">
+                  DESCRIPTION / CONTEXT
+                </label>
                 <textarea
                   rows={3}
                   value={newIncident.description}
                   onChange={(e) => setNewIncident({ ...newIncident, description: e.target.value })}
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                  style={{
+                    background: C.card,
+                    borderColor: C.border,
+                  }}
+                  className="w-full border rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
                   placeholder="Describe detected anomaly or indicators of compromise..."
                 />
               </div>
-              <div className="flex justify-end space-x-2 pt-3">
+              <div className="flex justify-end space-x-2 pt-3 border-t border-indigo-500/20">
                 <button
                   type="button"
                   onClick={() => setIsCreateOpen(false)}
-                  className="px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded text-sm text-gray-300"
+                  style={{
+                    background: C.card,
+                    borderColor: C.border,
+                  }}
+                  className="px-3 py-1.5 rounded text-xs font-mono text-slate-300 hover:text-white border"
                 >
-                  Cancel
+                  CANCEL
                 </button>
                 <button
                   type="submit"
                   disabled={createLoading}
-                  className="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 rounded text-sm font-semibold text-white flex items-center space-x-1"
+                  style={{
+                    background: `${C.accent}22`,
+                    borderColor: `${C.accent}66`,
+                    color: C.accent,
+                  }}
+                  className="px-4 py-1.5 rounded text-xs font-mono font-bold tracking-wider border hover:brightness-125 transition flex items-center space-x-1"
                 >
-                  {createLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>Report Incident</span>
+                  {createLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>DISPATCH INCIDENT</span>
                 </button>
               </div>
             </form>

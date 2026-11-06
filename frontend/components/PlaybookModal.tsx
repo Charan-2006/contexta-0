@@ -1,153 +1,242 @@
-import { useState, useEffect } from 'react'
-import { X, Play, Clock } from 'lucide-react'
-import { Playbook } from '../utils/playbooks'
+"use client";
+
+import { useState, useEffect } from "react";
+import { X, Play, Clock, CheckCircle2 } from "lucide-react";
+import { Playbook } from "../utils/playbooks";
 
 interface PlaybookModalProps {
-    isOpen: boolean
-    onClose: () => void
-    playbook: Playbook | null
-    onMitigate: () => void
+  isOpen: boolean;
+  onClose: () => void;
+  playbook: Playbook | null;
+  onMitigate: () => void;
 }
 
-export default function PlaybookModal({ isOpen, onClose, playbook, onMitigate }: PlaybookModalProps) {
-    const [completedSteps, setCompletedSteps] = useState<number[]>([])
+const C = {
+  surface: "#0B1224",
+  card: "#121A33",
+  border: "rgba(99,102,241,0.25)",
+  border2: "rgba(99,102,241,0.35)",
+  text: "#E6EDF8",
+  muted: "#9FB2D4",
+  dim: "#7F93B8",
+  accent: "#22D3EE",
+  cyan: "#22D3EE",
+  indigo: "#6366F1",
+  purple: "#A78BFA",
+  green: "#22C55E",
+  warning: "#F59E0B",
+  red: "#EF4444",
+};
 
-    // Reset state when playbook changes or modal opens
-    useEffect(() => {
-        if (isOpen) {
-            setCompletedSteps([])
-        }
-    }, [isOpen, playbook])
+export default function PlaybookModal({
+  isOpen,
+  onClose,
+  playbook,
+  onMitigate,
+}: PlaybookModalProps) {
+  const [completedSteps, setCompletedSteps] = useState<number[]>([]);
 
-    const toggleStep = (order: number) => {
-        setCompletedSteps(prev =>
-            prev.includes(order)
-                ? prev.filter(o => o !== order)
-                : [...prev, order]
-        )
+  useEffect(() => {
+    if (isOpen) {
+      setCompletedSteps([]);
     }
+  }, [isOpen, playbook]);
 
-    if (!isOpen || !playbook) return null
+  const toggleStep = (order: number) => {
+    setCompletedSteps((prev) =>
+      prev.includes(order) ? prev.filter((o) => o !== order) : [...prev, order]
+    );
+  };
 
-    const manualSteps = playbook ? playbook.steps.filter(s => s.action_type === 'manual') : [];
-    const allManualStepsCompleted = manualSteps.every(s => completedSteps.includes(s.order));
+  if (!isOpen || !playbook) return null;
 
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 backdrop-blur-sm p-4">
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col border border-gray-200 dark:border-gray-700">
-                {/* Header */}
-                <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 rounded-t-lg shrink-0">
-                    <div className="flex items-center gap-4">
-                        <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-blue-100 dark:bg-blue-900">
-                            <Play className="h-6 w-6 text-blue-600 dark:text-blue-200" />
-                        </div>
-                        <div>
-                            <h2 className="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                                {playbook.name}
-                                <span className="inline-flex items-center rounded-md bg-blue-50 dark:bg-blue-900 px-2 py-1 text-xs font-medium text-blue-700 dark:text-blue-100 ring-1 ring-inset ring-blue-700/10 dark:ring-blue-100/10">
-                                    v{playbook.version}
-                                </span>
-                            </h2>
-                            <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                                {playbook.description}
-                            </p>
-                        </div>
-                    </div>
-                    <button
-                        onClick={onClose}
-                        className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
-                    >
-                        <X className="w-6 h-6" />
-                    </button>
-                </div>
+  const manualSteps = playbook ? playbook.steps.filter((s) => s.action_type === "manual") : [];
+  const allManualStepsCompleted = manualSteps.every((s) => completedSteps.includes(s.order));
 
-                {/* Content */}
-                <div className="overflow-y-auto p-6">
-                    <div className="flow-root">
-                        <ul role="list" className="-mb-8">
-                            {playbook.steps.map((step, stepIdx) => {
-                                const isCompleted = completedSteps.includes(step.order);
-                                return (
-                                    <li key={step.order}>
-                                        <div className="relative pb-8">
-                                            {stepIdx !== playbook.steps.length - 1 ? (
-                                                <span className="absolute left-4 top-4 -ml-px h-full w-0.5 bg-gray-200 dark:bg-gray-700" aria-hidden="true" />
-                                            ) : null}
-                                            <div className={`relative flex space-x-3 rounded-lg p-2 transition-colors ${isCompleted ? 'bg-gray-100 dark:bg-gray-700/50' : ''}`}>
-                                                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white dark:bg-gray-800 ring-4 ring-white dark:ring-gray-800 shrink-0">
-                                                    <span className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-medium ${isCompleted ? 'bg-green-100 dark:bg-green-900 text-green-600 dark:text-green-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300'}`}>
-                                                        {step.order}
-                                                    </span>
-                                                </div>
-                                                <div className="flex min-w-0 flex-1 justify-between space-x-4 pt-1.5">
-                                                    <div>
-                                                        <p className={`text-sm font-semibold ${isCompleted ? 'text-gray-500 dark:text-gray-400 line-through' : 'text-gray-900 dark:text-white'}`}>
-                                                            {step.name}
-                                                            {step.required && <span className="ml-2 text-red-500 text-xs no-underline decoration-0">*Required</span>}
-                                                        </p>
-                                                        <p className="text-sm text-gray-500 dark:text-gray-400">{step.description}</p>
-                                                        {step.automation_script && (
-                                                            <p className="mt-1 text-xs text-indigo-600 dark:text-indigo-400 font-mono bg-indigo-50 dark:bg-indigo-900/30 px-2 py-1 rounded inline-block">
-                                                                Script: {step.automation_script}
-                                                            </p>
-                                                        )}
-                                                    </div>
-                                                    <div className="whitespace-nowrap text-right text-sm text-gray-500 dark:text-gray-400 flex flex-col items-end gap-2">
-                                                        <div className="flex items-center gap-1 justify-end">
-                                                            <Clock className="h-4 w-4" />
-                                                            <span>{step.timeout_minutes}m</span>
-                                                        </div>
-                                                        <div className="mt-1 flex items-center gap-2">
-                                                            <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset ${step.action_type === 'automated'
-                                                                ? 'bg-green-50 text-green-700 ring-green-600/20 dark:bg-green-900/30 dark:text-green-400 dark:ring-green-500/20'
-                                                                : 'bg-yellow-50 text-yellow-700 ring-yellow-600/20 dark:bg-yellow-900/30 dark:text-yellow-400 dark:ring-yellow-500/20'
-                                                                }`}>
-                                                                {step.action_type}
-                                                            </span>
-                                                            {step.action_type === 'manual' && (
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={isCompleted}
-                                                                    onChange={(e) => {
-                                                                        e.stopPropagation();
-                                                                        toggleStep(step.order);
-                                                                    }}
-                                                                    className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600 cursor-pointer"
-                                                                />
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </li>
-                                );
-                            })}
-                        </ul>
-                    </div>
-                </div>
-
-                <div className="bg-gray-50 dark:bg-gray-700/50 px-6 py-4 rounded-b-lg flex justify-end gap-3 shrink-0">
-                    <button
-                        type="button"
-                        className="inline-flex w-full justify-center rounded-md bg-white dark:bg-gray-800 px-3 py-2 text-sm font-semibold text-gray-900 dark:text-white shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 sm:mt-0 sm:w-auto"
-                        onClick={onClose}
-                    >
-                        Close
-                    </button>
-                    <button
-                        type="button"
-                        disabled={!allManualStepsCompleted}
-                        className={`inline-flex w-full justify-center rounded-md px-3 py-2 text-sm font-semibold text-white shadow-sm sm:w-auto ${allManualStepsCompleted
-                            ? 'bg-green-600 hover:bg-green-500'
-                            : 'bg-gray-400 cursor-not-allowed opacity-50'
-                            }`}
-                        onClick={onMitigate}
-                    >
-                        Mitigate Risk
-                    </button>
-                </div>
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+      <div
+        style={{
+          background: C.surface,
+          border: `1px solid ${C.border2}`,
+          boxShadow: "0 0 50px rgba(34,211,238,0.15)",
+        }}
+        className="rounded-xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden text-white font-sans"
+      >
+        {/* Header */}
+        <div
+          style={{
+            background: C.surface,
+            borderBottom: `1px solid ${C.border}`,
+          }}
+          className="flex items-center justify-between p-4 px-6 shrink-0"
+        >
+          <div className="flex items-center gap-3">
+            <div
+              style={{
+                background: "rgba(34,211,238,0.15)",
+                border: "1px solid rgba(34,211,238,0.4)",
+              }}
+              className="p-2 rounded-lg text-cyan-400"
+            >
+              <Play className="w-5 h-5" />
             </div>
+            <div>
+              <div className="text-sm font-bold tracking-widest uppercase text-white font-mono flex items-center gap-2">
+                <span>{playbook.name}</span>
+                <span
+                  style={{
+                    background: "rgba(167,139,250,0.18)",
+                    border: "1px solid rgba(167,139,250,0.5)",
+                    color: "#A78BFA",
+                  }}
+                  className="px-2 py-0.5 rounded text-[10px] font-mono font-bold"
+                >
+                  v{playbook.version}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {playbook.description}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800 transition"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
-    )
+
+        {/* Steps List */}
+        <div
+          style={{ background: "#060B1A" }}
+          className="flex-1 overflow-y-auto p-6 space-y-4"
+        >
+          <div className="space-y-3 font-mono">
+            {playbook.steps.map((step) => {
+              const isCompleted = completedSteps.includes(step.order);
+              return (
+                <div
+                  key={step.order}
+                  style={{
+                    background: isCompleted ? "rgba(34,197,94,0.06)" : C.card,
+                    border: `1px solid ${isCompleted ? "rgba(34,197,94,0.35)" : C.border}`,
+                  }}
+                  className="p-3.5 rounded-lg flex items-start justify-between gap-4 transition"
+                >
+                  <div className="flex items-start gap-3">
+                    <span
+                      style={{
+                        background: isCompleted ? "rgba(34,197,94,0.2)" : `${C.accent}22`,
+                        border: `1px solid ${isCompleted ? "rgba(34,197,94,0.5)" : `${C.accent}55`}`,
+                        color: isCompleted ? C.green : C.accent,
+                      }}
+                      className="w-6 h-6 rounded flex items-center justify-center text-xs font-bold shrink-0 mt-0.5"
+                    >
+                      {step.order}
+                    </span>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-xs font-semibold ${
+                            isCompleted ? "line-through text-slate-400" : "text-white"
+                          }`}
+                        >
+                          {step.name}
+                        </span>
+                        {step.required && (
+                          <span className="text-[10px] text-red-400 font-bold">*REQUIRED</span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5 font-sans">
+                        {step.description}
+                      </p>
+                      {step.automation_script && (
+                        <div
+                          style={{
+                            background: C.surface,
+                            border: `1px solid ${C.border}`,
+                            color: C.cyan,
+                          }}
+                          className="mt-1.5 px-2 py-0.5 rounded text-[10px] inline-block font-mono"
+                        >
+                          Script: {step.automation_script}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col items-end gap-1.5 shrink-0 text-right">
+                    <div className="flex items-center gap-1 text-[11px] text-slate-400">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>{step.timeout_minutes}m</span>
+                    </div>
+                    <span
+                      style={{
+                        background: step.action_type === "automated" ? "rgba(34,197,94,0.15)" : "rgba(245,158,11,0.15)",
+                        border: `1px solid ${step.action_type === "automated" ? "rgba(34,197,94,0.4)" : "rgba(245,158,11,0.4)"}`,
+                        color: step.action_type === "automated" ? C.green : C.warning,
+                      }}
+                      className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"
+                    >
+                      {step.action_type}
+                    </span>
+                    {step.action_type === "manual" && (
+                      <label className="flex items-center gap-1.5 text-[10px] text-slate-300 mt-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isCompleted}
+                          onChange={() => toggleStep(step.order)}
+                          className="accent-cyan-400 w-3.5 h-3.5"
+                        />
+                        <span>Completed</span>
+                      </label>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div
+          style={{
+            background: C.surface,
+            borderTop: `1px solid ${C.border}`,
+          }}
+          className="p-4 px-6 shrink-0 flex justify-end gap-2.5 font-mono"
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              background: C.card,
+              border: `1px solid ${C.border}`,
+              color: C.muted,
+            }}
+            className="px-4 py-1.5 rounded text-xs font-semibold hover:text-white transition"
+          >
+            DISMISS
+          </button>
+          <button
+            type="button"
+            disabled={!allManualStepsCompleted}
+            onClick={onMitigate}
+            style={{
+              background: allManualStepsCompleted ? `${C.green}22` : "rgba(127,147,184,0.15)",
+              border: `1px solid ${allManualStepsCompleted ? `${C.green}66` : C.border}`,
+              color: allManualStepsCompleted ? C.green : C.dim,
+              cursor: allManualStepsCompleted ? "pointer" : "not-allowed",
+            }}
+            className="px-4 py-1.5 rounded text-xs font-bold tracking-wider hover:brightness-125 transition flex items-center gap-1.5"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>DISPATCH PLAYBOOK</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
