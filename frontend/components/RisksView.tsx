@@ -152,9 +152,9 @@ export default function RisksView() {
         const mappedRisks: DisplayRisk[] = response.risks.map(
           (risk: Risk, index: number) => ({
             rank: index + 1,
-            name: risk.name,
+            name: risk.name || risk.title || "Unknown Risk",
             score: Math.round(risk.bwvs_score || risk.priority_score || 0),
-            severity: risk.severity.toUpperCase(),
+            severity: (risk.severity || "MEDIUM").toUpperCase(),
             affected: risk.affected_assets_count || 0,
             category:
               risk.cve_ids && risk.cve_ids.length > 0

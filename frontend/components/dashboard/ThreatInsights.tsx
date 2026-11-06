@@ -55,7 +55,7 @@ function mapCVEToInsight(cve: CVE): Insight {
   if (cve.has_exploit) indicators.push("Active Exploit");
   if (cve.is_kev) indicators.push("Known Exploited");
   if (cve.cvss_score >= 9) indicators.push("Critical Severity");
-  if (indicators.length === 0) indicators.push(cve.severity.toUpperCase());
+  if (indicators.length === 0) indicators.push((cve.severity || "UNKNOWN").toUpperCase());
 
   return {
     title: cve.cve_id,

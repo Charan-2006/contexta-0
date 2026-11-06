@@ -1,0 +1,852 @@
+/**
+ * CONTEXTA - API Services & Domain Types
+ * Fully typed API layer derived from backend Pydantic models.
+ */
+
+import { apiClient, ApiClient, ApiError } from "./client";
+
+export { apiClient, ApiClient, ApiError };
+
+// ─── DOMAIN TYPES ─────────────────────────────────────────────────────────
+
+export type UserRole = "admin" | "analyst" | "viewer" | "executive";
+
+export interface User {
+  id: string;
+  email: string;
+  username: string;
+  full_name?: string | null;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+  last_login?: string | null;
+}
+
+export interface Token {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export type AssetType =
+  | "server"
+  | "workstation"
+  | "network_device"
+  | "firewall"
+  | "database"
+  | "web_server"
+  | "cloud_resource"
+  | "iot_device";
+
+export type ExposureLevel =
+  | "internet_facing"
+  | "dmz"
+  | "internal_broad"
+  | "internal_segmented"
+  | "isolated";
+
+export type AssetCriticality =
+  | "payment_payroll"
+  | "core_backend"
+  | "crm_hr"
+  | "dev_test";
+
+export interface Asset {
+  id: string;
+  name: string;
+  hostname?: string | null;
+  ip_address?: string | null;
+  asset_type: AssetType | string;
+  os?: string | null;
+  software: string[];
+  exposure_level: ExposureLevel | string;
+  criticality: AssetCriticality | string;
+  business_unit?: string | null;
+  owner?: string | null;
+  location?: string | null;
+  daily_revenue_impact: number;
+  is_active: boolean;
+  asset_metadata: Record<string, unknown>;
+  exposure_score: number;
+  criticality_score: number;
+  business_impact_score: number;
+  created_at: string;
+  updated_at: string;
+
+  // UI convenience / alias fields
+  vulnerabilities_count?: number;
+  department?: string | null;
+  operating_system?: string | null;
+}
+
+export interface AssetCreate {
+  name: string;
+  hostname?: string;
+  ip_address?: string;
+  asset_type: AssetType | string;
+  os?: string;
+  software?: string[];
+  exposure_level?: ExposureLevel | string;
+  criticality?: AssetCriticality | string;
+  business_unit?: string;
+  owner?: string;
+  location?: string;
+  daily_revenue_impact?: number;
+  asset_metadata?: Record<string, unknown>;
+}
+
+export interface AssetStats {
+  total: number;
+  by_type: Record<string, number>;
+  by_criticality: Record<string, number>;
+  by_exposure: Record<string, number>;
+  active_count: number;
+}
+
+export type RiskStatus = "open" | "mitigated" | "accepted" | "transferred";
+
+export interface BWVSComponents {
+  cvss_score: number;
+  exploit_activity: number;
+  exposure_level: number;
+  asset_criticality: number;
+  business_impact: number;
+  ai_relevance: number;
+  final_bwvs: number;
+}
+
+export interface Risk {
+  id: string;
+  title: string;
+  name?: string; // UI alias for title
+  description?: string | null;
+  cve_id?: string | null;
+  cve_ids?: string[]; // UI alias
+  asset_id?: string | null;
+  bwvs_score: number;
+  priority_score: number;
+  status: RiskStatus | string;
+  severity?: string; // Computed or UI severity
+  affected_assets_count?: number; // UI count
+  ai_relevance_score: number;
+  ai_analysis: Record<string, unknown>;
+  freshness_factor: number;
+  trend_factor: number;
+  first_seen: string;
+  last_seen: string;
+  related_logs: string[];
+  remediation_notes?: string | null;
+  is_top_10: boolean;
+  bwvs_components?: BWVSComponents | null;
+  cve_data?: Record<string, unknown> | null;
+  asset_data?: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TopRisksResponse {
+  risks: Risk[];
+  last_calculated: string;
+  calculation_interval_minutes: number;
+}
+
+export interface RiskStats {
+  total: number;
+  critical_count: number;
+  high_count: number;
+  medium_count: number;
+  low_count: number;
+  by_status: Record<string, number>;
+  avg_bwvs: number;
+}
+
+export interface CVE {
+  id: string;
+  cve_id: string;
+  description: string;
+  cvss_score: number;
+  cvss_vector?: string | null;
+  severity?: string | null;
+  affected_software: string[];
+  attack_vector?: string | null;
+  published_date?: string | null;
+  last_modified?: string | null;
+  has_exploit: boolean;
+  exploit_sources: string[];
+  cisa_kev: boolean;
+  is_kev?: boolean; // UI alias for cisa_kev
+  references: string[];
+  ai_extracted_data: Record<string, unknown>;
+  is_processed: boolean;
+  exploit_activity_score: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type CVEResponse = CVE;
+
+export interface TrendingCVEsResponse {
+  trending_cves: CVE[];
+  total: number;
+  timeframe_days: number;
+}
+
+export interface CVEStats {
+  total: number;
+  cisa_kev_count: number;
+  with_exploits_count: number;
+  avg_cvss: number;
+  by_severity: Record<string, number>;
+}
+
+export type IncidentStatus =
+  | "open"
+  | "investigating"
+  | "contained"
+  | "resolved"
+  | "closed";
+
+export type IncidentSeverity = "critical" | "high" | "medium" | "low";
+
+export interface TimelineEvent {
+  timestamp: string;
+  event: string;
+  details?: string | null;
+}
+
+export interface Incident {
+  id: string;
+  title: string;
+  description?: string | null;
+  risk_id?: string | null;
+  status: IncidentStatus | string;
+  severity: IncidentSeverity | string;
+  incident_type?: string; // UI alias / categorization
+  created_by?: string | null;
+  assigned_to?: string | null;
+  timeline: TimelineEvent[];
+  affected_assets: string[];
+  iocs: Record<string, unknown>;
+  notes?: string | null;
+  resolution?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IncidentCreate {
+  title: string;
+  description?: string;
+  risk_id?: string;
+  severity?: IncidentSeverity | string;
+  assigned_to?: string;
+  affected_assets?: string[];
+  iocs?: Record<string, unknown>;
+}
+
+export interface IncidentUpdate {
+  title?: string;
+  description?: string;
+  status?: IncidentStatus | string;
+  severity?: IncidentSeverity | string;
+  assigned_to?: string;
+  affected_assets?: string[];
+  iocs?: Record<string, unknown>;
+  notes?: string;
+  resolution?: string;
+}
+
+export interface PlaybookStep {
+  order: number;
+  name: string;
+  action: string;
+  parameters: Record<string, unknown>;
+  on_failure?: string;
+  timeout_seconds?: number;
+}
+
+export interface Playbook {
+  id: string;
+  name: string;
+  description?: string | null;
+  category: string;
+  steps: PlaybookStep[] | Record<string, unknown>[];
+  trigger_conditions: Record<string, unknown>;
+  is_active: boolean;
+  is_automated: boolean;
+  required_permissions: string[];
+  estimated_duration: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlaybookExecution {
+  id: string;
+  playbook_id: string;
+  incident_id?: string | null;
+  status: string;
+  executed_by?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  step_results: Array<{
+    step_order: number;
+    step_name: string;
+    status: string;
+    output?: Record<string, unknown> | null;
+    error?: string | null;
+    duration_seconds: number;
+  }>;
+  output: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AttackPath {
+  path: string[];
+  risk_score: number;
+  description?: string;
+  length?: number;
+}
+
+export interface SimulationResult {
+  simulation_id: string;
+  attack_type: string;
+  entry_point: string;
+  target?: string | null;
+  paths_found: AttackPath[];
+  blast_radius: string[];
+  risk_assessment: string;
+  recommendations: string[];
+  metrics?: {
+    total_paths?: number;
+    critical_paths?: number;
+    max_depth?: number;
+    avg_path_length?: number;
+  };
+}
+
+export interface TwinStats {
+  nodes_count: number;
+  edges_count: number;
+  total_nodes?: number; // UI alias for nodes_count
+  total_edges?: number; // UI alias for edges_count
+  density?: number;
+  critical_nodes_count?: number;
+  average_degree?: number;
+  diameter?: number;
+  zones?: Record<string, number>;
+}
+
+export interface LedgerBlock {
+  index: number;
+  timestamp: number | string;
+  event_type: string;
+  data: Record<string, unknown>;
+  actor: string;
+  previous_hash: string;
+  hash: string;
+  signature?: string | null;
+}
+
+export interface LedgerStats {
+  total_blocks: number;
+  last_block_timestamp?: string | number | null;
+  chain_valid: boolean;
+}
+
+export interface LedgerVerification {
+  valid: boolean;
+  message?: string;
+  blocks_verified?: number;
+}
+
+// ─── API SERVICES ─────────────────────────────────────────────────────────
+
+function helperSeverityFromBwvs(bwvs: number): string {
+  if (bwvs >= 80) return "CRITICAL";
+  if (bwvs >= 60) return "HIGH";
+  if (bwvs >= 40) return "MEDIUM";
+  return "LOW";
+}
+
+function normalizeRisk(risk: Risk): Risk {
+  return {
+    ...risk,
+    name: risk.name || risk.title,
+    severity: risk.severity || helperSeverityFromBwvs(risk.bwvs_score || 0),
+    affected_assets_count:
+      risk.affected_assets_count !== undefined
+        ? risk.affected_assets_count
+        : risk.asset_id
+        ? 1
+        : 0,
+    cve_ids: risk.cve_ids || (risk.cve_id ? [String(risk.cve_id)] : []),
+  };
+}
+
+export const authApi = {
+  login: async (email: string, password: string): Promise<Token> => {
+    const formData = new URLSearchParams();
+    formData.append("username", email);
+    formData.append("password", password);
+
+    const tokens = await apiClient.post<Token>("/auth/login", formData, {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+    apiClient.setTokens(tokens.access_token, tokens.refresh_token);
+    return tokens;
+  },
+
+  register: async (data: {
+    email: string;
+    username: string;
+    password: string;
+    full_name?: string;
+  }): Promise<User> => {
+    return apiClient.post<User>("/auth/register", data);
+  },
+
+  getMe: async (): Promise<User> => {
+    return apiClient.get<User>("/auth/me");
+  },
+
+  me: async (): Promise<User> => {
+    return apiClient.get<User>("/auth/me");
+  },
+
+  logout: async (): Promise<{ message: string }> => {
+    try {
+      return await apiClient.post<{ message: string }>("/auth/logout");
+    } finally {
+      apiClient.clearTokens();
+    }
+  },
+
+  refresh: async (refreshToken?: string): Promise<Token> => {
+    const token = refreshToken || apiClient.getRefreshToken();
+    if (!token) throw new Error("No refresh token available");
+    const res = await apiClient.post<Token>(
+      `/auth/refresh?refresh_token=${encodeURIComponent(token)}`
+    );
+    apiClient.setTokens(res.access_token, res.refresh_token);
+    return res;
+  },
+};
+
+export const assetsApi = {
+  list: async (params?: {
+    page?: number;
+    page_size?: number;
+    asset_type?: string;
+    criticality?: string;
+  }): Promise<Asset[]> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.append("page", String(params.page));
+    if (params?.page_size) query.append("page_size", String(params.page_size));
+    if (params?.asset_type) query.append("asset_type", params.asset_type);
+    if (params?.criticality) query.append("criticality", params.criticality);
+    const queryString = query.toString();
+    const endpoint = `/assets/${queryString ? `?${queryString}` : ""}`;
+    const assets = await apiClient.get<Asset[]>(endpoint);
+    return assets.map((a) => ({
+      ...a,
+      vulnerabilities_count: a.vulnerabilities_count ?? 0,
+      department: a.department || a.business_unit || null,
+      operating_system: a.operating_system || a.os || null,
+    }));
+  },
+
+  getById: async (id: string): Promise<Asset> => {
+    const a = await apiClient.get<Asset>(`/assets/${id}`);
+    return {
+      ...a,
+      vulnerabilities_count: a.vulnerabilities_count ?? 0,
+      department: a.department || a.business_unit || null,
+      operating_system: a.operating_system || a.os || null,
+    };
+  },
+
+  getStats: async (): Promise<AssetStats> => {
+    const assets = await apiClient.get<Asset[]>("/assets/?page_size=100");
+    const stats: AssetStats = {
+      total: assets.length,
+      by_type: {},
+      by_criticality: {},
+      by_exposure: {},
+      active_count: assets.filter((a) => a.is_active).length,
+    };
+    assets.forEach((a) => {
+      stats.by_type[a.asset_type] = (stats.by_type[a.asset_type] || 0) + 1;
+      stats.by_criticality[a.criticality] =
+        (stats.by_criticality[a.criticality] || 0) + 1;
+      stats.by_exposure[a.exposure_level] =
+        (stats.by_exposure[a.exposure_level] || 0) + 1;
+    });
+    return stats;
+  },
+
+  create: async (data: AssetCreate): Promise<Asset> => {
+    return apiClient.post<Asset>("/assets/", data);
+  },
+
+  update: async (id: string, data: Partial<AssetCreate>): Promise<Asset> => {
+    return apiClient.put<Asset>(`/assets/${id}`, data);
+  },
+
+  delete: async (id: string): Promise<void> => {
+    return apiClient.delete<void>(`/assets/${id}`);
+  },
+
+  getVulnerabilities: async (id: string): Promise<CVE[]> => {
+    return apiClient.get<CVE[]>(`/assets/${id}/vulnerabilities`);
+  },
+
+  getRisks: async (id: string): Promise<Risk[]> => {
+    return apiClient.get<Risk[]>(`/assets/${id}/risks`);
+  },
+};
+
+export const risksApi = {
+  getTop10: async (): Promise<TopRisksResponse> => {
+    const res = await apiClient.get<TopRisksResponse>("/risks/top10");
+    return {
+      ...res,
+      risks: (res.risks || []).map(normalizeRisk),
+    };
+  },
+
+  list: async (params?: {
+    page?: number;
+    page_size?: number;
+    status?: string;
+    min_bwvs?: number;
+  }): Promise<Risk[]> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.append("page", String(params.page));
+    if (params?.page_size) query.append("page_size", String(params.page_size));
+    if (params?.status) query.append("status", params.status);
+    if (params?.min_bwvs) query.append("min_bwvs", String(params.min_bwvs));
+    const queryString = query.toString();
+    const endpoint = `/risks/${queryString ? `?${queryString}` : ""}`;
+    const risks = await apiClient.get<Risk[]>(endpoint);
+    return risks.map(normalizeRisk);
+  },
+
+  getById: async (id: string): Promise<Risk> => {
+    const r = await apiClient.get<Risk>(`/risks/${id}`);
+    return normalizeRisk(r);
+  },
+
+  getStats: async (): Promise<RiskStats> => {
+    return apiClient.get<RiskStats>("/risks/stats/summary");
+  },
+
+  recalculate: async (id: string): Promise<Risk> => {
+    return apiClient.post<Risk>(`/risks/${id}/recalculate`);
+  },
+
+  updateStatus: async (
+    id: string,
+    status: RiskStatus | string
+  ): Promise<Risk> => {
+    return apiClient.put<Risk>(`/risks/${id}/status`, { status });
+  },
+};
+
+export const cvesApi = {
+  list: async (params?: {
+    page?: number;
+    page_size?: number;
+    severity?: string;
+    min_cvss?: number;
+    has_exploit?: boolean;
+  }): Promise<CVE[]> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.append("page", String(params.page));
+    if (params?.page_size) query.append("page_size", String(params.page_size));
+    if (params?.severity) query.append("severity", params.severity);
+    if (params?.min_cvss) query.append("min_cvss", String(params.min_cvss));
+    if (params?.has_exploit !== undefined)
+      query.append("has_exploit", String(params.has_exploit));
+    const queryString = query.toString();
+    const endpoint = `/cves/${queryString ? `?${queryString}` : ""}`;
+    const items = await apiClient.get<CVE[]>(endpoint);
+    return items.map((c) => ({
+      ...c,
+      is_kev: c.is_kev ?? c.cisa_kev,
+    }));
+  },
+
+  getTrending: async (limit: number = 10): Promise<TrendingCVEsResponse> => {
+    const res = await apiClient.get<TrendingCVEsResponse | CVE[]>(
+      `/cves/trending?limit=${limit}`
+    );
+    if (Array.isArray(res)) {
+      return {
+        trending_cves: res.map((c) => ({ ...c, is_kev: c.is_kev ?? c.cisa_kev })),
+        total: res.length,
+        timeframe_days: 7,
+      };
+    }
+    return {
+      ...res,
+      trending_cves: (res.trending_cves || []).map((c) => ({
+        ...c,
+        is_kev: c.is_kev ?? c.cisa_kev,
+      })),
+    };
+  },
+
+  getStats: async (): Promise<CVEStats> => {
+    return apiClient.get<CVEStats>("/cves/stats/summary");
+  },
+
+  getById: async (id: string): Promise<CVE> => {
+    const c = await apiClient.get<CVE>(`/cves/${id}`);
+    return { ...c, is_kev: c.is_kev ?? c.cisa_kev };
+  },
+
+  searchByProduct: async (
+    product: string,
+    vendor?: string
+  ): Promise<CVE[]> => {
+    const query = new URLSearchParams({ product });
+    if (vendor) query.append("vendor", vendor);
+    const items = await apiClient.get<CVE[]>(
+      `/cves/search/by-product?${query.toString()}`
+    );
+    return items.map((c) => ({ ...c, is_kev: c.is_kev ?? c.cisa_kev }));
+  },
+
+  collectKev: async (): Promise<{ message: string; collected: number }> => {
+    return apiClient.post<{ message: string; collected: number }>(
+      "/cves/collect/kev"
+    );
+  },
+
+  collectNvd: async (
+    daysBack: number = 7
+  ): Promise<{ message: string; collected: number }> => {
+    return apiClient.post<{ message: string; collected: number }>(
+      `/cves/collect/nvd?days_back=${daysBack}`
+    );
+  },
+};
+
+export const incidentsApi = {
+  list: async (params?: {
+    page?: number;
+    page_size?: number;
+    status_filter?: string;
+    severity_filter?: string;
+  }): Promise<Incident[]> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.append("page", String(params.page));
+    if (params?.page_size) query.append("page_size", String(params.page_size));
+    if (params?.status_filter)
+      query.append("status_filter", params.status_filter);
+    if (params?.severity_filter)
+      query.append("severity_filter", params.severity_filter);
+    const queryString = query.toString();
+    const endpoint = `/incidents/${queryString ? `?${queryString}` : ""}`;
+    const list = await apiClient.get<Incident[]>(endpoint);
+    return list.map((inc) => ({
+      ...inc,
+      incident_type: inc.incident_type || "Security Incident",
+    }));
+  },
+
+  getById: async (id: string): Promise<Incident> => {
+    const inc = await apiClient.get<Incident>(`/incidents/${id}`);
+    return {
+      ...inc,
+      incident_type: inc.incident_type || "Security Incident",
+    };
+  },
+
+  create: async (data: IncidentCreate): Promise<Incident> => {
+    return apiClient.post<Incident>("/incidents/", data);
+  },
+
+  update: async (id: string, data: IncidentUpdate): Promise<Incident> => {
+    return apiClient.put<Incident>(`/incidents/${id}`, data);
+  },
+
+  close: async (
+    id: string,
+    data?: { resolution?: string; lessons_learned?: string }
+  ): Promise<Incident> => {
+    return apiClient.post<Incident>(`/incidents/${id}/close`, data || {});
+  },
+
+  start: async (id: string): Promise<Incident> => {
+    return apiClient.post<Incident>(`/incidents/${id}/start`);
+  },
+
+  getTimeline: async (id: string): Promise<TimelineEvent[]> => {
+    return apiClient.get<TimelineEvent[]>(`/incidents/${id}/timeline`);
+  },
+};
+
+export const playbooksApi = {
+  list: async (params?: { page_size?: number }): Promise<Playbook[]> => {
+    const query = params?.page_size ? `?page_size=${params.page_size}` : "";
+    return apiClient.get<Playbook[]>(`/playbooks/${query}`);
+  },
+
+  getById: async (id: string): Promise<Playbook> => {
+    return apiClient.get<Playbook>(`/playbooks/${id}`);
+  },
+
+  create: async (data: Partial<Playbook>): Promise<Playbook> => {
+    return apiClient.post<Playbook>("/playbooks/", data);
+  },
+
+  execute: async (
+    id: string,
+    data?: { incident_id?: string; parameters?: Record<string, unknown> }
+  ): Promise<PlaybookExecution> => {
+    return apiClient.post<PlaybookExecution>(`/playbooks/${id}/execute`, {
+      playbook_id: id,
+      incident_id: data?.incident_id,
+      parameters: data?.parameters || {},
+    });
+  },
+
+  getExecutions: async (id: string): Promise<PlaybookExecution[]> => {
+    return apiClient.get<PlaybookExecution[]>(`/playbooks/${id}/executions`);
+  },
+};
+
+export const twinApi = {
+  getStats: async (): Promise<TwinStats> => {
+    const stats = await apiClient.get<TwinStats>("/twin/stats");
+    return {
+      ...stats,
+      total_nodes: stats.total_nodes ?? stats.nodes_count ?? 0,
+      total_edges: stats.total_edges ?? stats.edges_count ?? 0,
+    };
+  },
+
+  simulate: async (data: {
+    attack_type: string;
+    entry_point: string;
+    target?: string;
+  }): Promise<SimulationResult> => {
+    const query = new URLSearchParams({
+      attack_type: data.attack_type,
+      entry_point: data.entry_point,
+    });
+    if (data.target) query.append("target", data.target);
+    return apiClient.post<SimulationResult>(`/twin/simulate?${query.toString()}`);
+  },
+
+  simulateAttack: async (compromisedNode: string): Promise<{
+    compromised_node: string;
+    paths: Array<{ path: string[]; risk_score: number }>;
+  }> => {
+    return apiClient.post<{
+      compromised_node: string;
+      paths: Array<{ path: string[]; risk_score: number }>;
+    }>("/twin/simulate-attack", { compromised_node: compromisedNode });
+  },
+
+  getAttackPaths: async (
+    startId: string,
+    targetId: string,
+    maxDepth: number = 10
+  ): Promise<{ paths: string[][] }> => {
+    return apiClient.get<{ paths: string[][] }>(
+      `/twin/attack-paths/bfs?start_id=${encodeURIComponent(
+        startId
+      )}&target_id=${encodeURIComponent(targetId)}&max_depth=${maxDepth}`
+    );
+  },
+
+  getBlastRadius: async (
+    assetId: string
+  ): Promise<{ asset_id: string; blast_radius: string[]; count: number }> => {
+    return apiClient.get<{
+      asset_id: string;
+      blast_radius: string[];
+      count: number;
+    }>(`/twin/blast-radius/${assetId}`);
+  },
+
+  getGraph: async (): Promise<Record<string, unknown>> => {
+    return apiClient.get<Record<string, unknown>>("/twin/export");
+  },
+};
+
+export const agentsApi = {
+  analyze: async (
+    incidentId: string,
+    agents: string[] = ["analyst", "intel", "forensics", "business", "response"]
+  ): Promise<{
+    incident_id: string;
+    analyses: Array<{
+      agent_type: string;
+      analysis_result: Record<string, unknown>;
+      confidence_score: number;
+      recommendations: string[];
+    }>;
+    consensus_report?: string | null;
+    total_processing_time: number;
+  }> => {
+    return apiClient.post(`/agents/analyze/${incidentId}`, {
+      incident_id: incidentId,
+      agents,
+      generate_consensus: true,
+    });
+  },
+
+  getStatus: async (): Promise<Record<string, unknown>> => {
+    return apiClient.get<Record<string, unknown>>("/agents/status");
+  },
+
+  query: async (data: {
+    agent_type: string;
+    query: string;
+  }): Promise<{ response: string; agent: string }> => {
+    return apiClient.post<{ response: string; agent: string }>(
+      "/agents/query",
+      data
+    );
+  },
+
+  getCapabilities: async (): Promise<Record<string, unknown>> => {
+    return apiClient.get<Record<string, unknown>>("/agents/capabilities");
+  },
+};
+
+export const ledgerApi = {
+  getStatus: async (): Promise<LedgerStats> => {
+    return apiClient.get<LedgerStats>("/ledger/");
+  },
+
+  getBlocks: async (): Promise<LedgerBlock[]> => {
+    return apiClient.get<LedgerBlock[]>("/ledger/blocks");
+  },
+
+  getBlock: async (index: number): Promise<LedgerBlock> => {
+    return apiClient.get<LedgerBlock>(`/ledger/blocks/${index}`);
+  },
+
+  verify: async (): Promise<LedgerVerification> => {
+    return apiClient.get<LedgerVerification>("/ledger/verify");
+  },
+
+  search: async (
+    params: Record<string, string | number>
+  ): Promise<LedgerBlock[]> => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => query.append(k, String(v)));
+    return apiClient.get<LedgerBlock[]>(`/ledger/search?${query.toString()}`);
+  },
+
+  getAuditTrail: async (subject: string): Promise<LedgerBlock[]> => {
+    return apiClient.get<LedgerBlock[]>(
+      `/ledger/audit-trail?subject=${encodeURIComponent(subject)}`
+    );
+  },
+};
