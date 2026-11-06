@@ -1,0 +1,871 @@
+[
+  {
+    "cve_id": "CVE-2024-21887",
+    "description": "A command injection vulnerability in Ivanti Connect Secure and Ivanti Policy Secure web components allows an authenticated administrator to send specially crafted requests and execute arbitrary commands on the appliance.",
+    "cvss_score": 9.1,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:C/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "cisco:anyconnect",
+      "vpn",
+      "gateway"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-21887"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-3400",
+    "description": "A command injection vulnerability in the GlobalProtect feature of Palo Alto Networks PAN-OS software enables an unauthenticated attacker to execute arbitrary code with root privileges on the firewall.",
+    "cvss_score": 10.0,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "f5:advanced_waf",
+      "waf",
+      "firewall"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github",
+      "exploit-db"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-3400"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-23897",
+    "description": "Jenkins uses the args4j library to parse command arguments and options on the Jenkins controller when processing CLI commands. This parser feature has an arbitrary file read vulnerability that allows attackers with Overall/Read permission to read arbitrary files on the Jenkins controller.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "jenkins:jenkins",
+      "jenkins",
+      "docker"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-23897"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-27198",
+    "description": "JetBrains TeamCity before 2023.11.4 allows authentication bypass leading to Remote Code Execution on TeamCity Server.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "docker",
+      "kubernetes",
+      "ci_cd"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-27198"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-4040",
+    "description": "A server-side template injection vulnerability in CrushFTP before 10.7.1 and 11.1.0 on all platforms with default settings allows remote unauthenticated attackers to read files outside the virtual file system, execute arbitrary programs, and bypass authentication.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "minio",
+      "s3",
+      "storage"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-4040"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4966",
+    "description": "Sensitive information disclosure in NetScaler ADC and NetScaler Gateway when configured as an Authorization Gateway or AAA virtual server allows an unauthenticated remote attacker to extract session tokens (Citrix Bleed).",
+    "cvss_score": 9.4,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "cisco:anyconnect",
+      "vpn",
+      "gateway"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github",
+      "exploit-db"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-4966"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-22515",
+    "description": "Atlassian Confluence Data Center and Server contains a broken access control vulnerability that allows an unauthenticated remote attacker to create unauthorized Confluence administrator accounts.",
+    "cvss_score": 10.0,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "tomcat",
+      "java",
+      "application"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-22515"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-38606",
+    "description": "An issue in Apple kernel allows an app to modify sensitive kernel state. Apple is aware of reports that this issue may have been actively exploited against iOS versions released before iOS 15.7 (Operation Triangulation).",
+    "cvss_score": 7.8,
+    "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "workstation",
+      "ios"
+    ],
+    "attack_vector": "LOCAL",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-38606"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-21413",
+    "description": "Microsoft Outlook Remote Code Execution Vulnerability (MonikerLink). An attacker who successfully exploited this vulnerability could bypass Protected View and execute arbitrary code on the local system.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "microsoft:exchange",
+      "outlook",
+      "mail"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-21413"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-36884",
+    "description": "Microsoft Office and Windows HTML Remote Code Execution Vulnerability. RomCom threat actor exploited this flaw via weaponized Word documents leading to code execution.",
+    "cvss_score": 8.3,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "windows:server",
+      "office"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "threat-report"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-36884"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-2868",
+    "description": "Barracuda Email Security Gateway contains a command injection vulnerability in the processing of .tar files that allows unauthenticated remote arbitrary code execution.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "exchange",
+      "mail",
+      "gateway"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "mandiant"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-2868"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-23113",
+    "description": "A format string vulnerability in Fortinet FortiOS, FortiPAM, FortiProxy, and FortiWeb allows a remote unauthenticated attacker to execute arbitrary code or commands via specially crafted requests.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "waf",
+      "firewall",
+      "f5:advanced_waf"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-23113"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-34362",
+    "description": "In Progress MOVEit Transfer before 2021.0.6, a SQL injection vulnerability in the web application could allow an unauthenticated attacker to gain unauthorized access to the database and execute arbitrary SQL commands (CLOP ransomware).",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "sql:server",
+      "iis",
+      "adp"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "metasploit",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-34362"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-46604",
+    "description": "Apache ActiveMQ is vulnerable to Remote Code Execution via deserialization of untrusted class instances using the OpenWire protocol, exploited in the wild by ransomware gangs.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "java",
+      "tomcat",
+      "queue"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-46604"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4911",
+    "description": "A buffer overflow vulnerability in the GNU C Library dynamic loader (ld.so) allows local privilege escalation to root (Looney Tunables).",
+    "cvss_score": 7.8,
+    "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "ubuntu",
+      "rhel",
+      "glibc",
+      "linux"
+    ],
+    "attack_vector": "LOCAL",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "exploit-db"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-4911"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-29972",
+    "description": "A command injection vulnerability in Zyxel NAS firmware allows unauthenticated remote attackers to execute operating system commands via a crafted HTTP POST request.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "storage",
+      "minio",
+      "nas"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-29972"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-20353",
+    "description": "A vulnerability in the management and VPN web servers for Cisco Adaptive Security Appliance (ASA) Software could allow an unauthenticated, remote attacker to cause the device to reload unexpectedly, resulting in DoS.",
+    "cvss_score": 8.6,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:N/I:N/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "cisco:anyconnect",
+      "cisco",
+      "vpn"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-20353"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-27997",
+    "description": "A heap-based buffer overflow vulnerability in Fortinet FortiOS and FortiProxy SSL-VPN allows a remote unauthenticated attacker to execute arbitrary code or commands via specially crafted requests.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "vpn",
+      "gateway",
+      "cisco:anyconnect"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-27997"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-20198",
+    "description": "Cisco IOS XE Web UI Privilege Escalation Vulnerability allows a remote, unauthenticated attacker to create an account on an affected system with privilege level 15 access.",
+    "cvss_score": 10.0,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "cisco:anyconnect",
+      "cisco",
+      "network_device"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-20198"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-20273",
+    "description": "Cisco IOS XE Software Command Injection Vulnerability allows an authenticated attacker to inject arbitrary commands with root privileges.",
+    "cvss_score": 7.2,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "cisco:anyconnect",
+      "cisco",
+      "network_device"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-20273"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-24919",
+    "description": "Check Point Quantum Security Gateway information disclosure vulnerability allows an unauthenticated attacker to read arbitrary files from the device, compromising domain passwords.",
+    "cvss_score": 8.6,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+    "severity": "HIGH",
+    "affected_software": [
+      "f5:advanced_waf",
+      "waf",
+      "firewall"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-24919"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-27956",
+    "description": "Automattic WP-Automatic plugin allows SQL injection vulnerability leading to unauthorized administrative user creation and full site compromise.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "nginx",
+      "node.js",
+      "application"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "exploit-db"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-27956"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-28986",
+    "description": "SolarWinds Web Help Desk deserialization of untrusted data vulnerability allows an unauthenticated attacker to execute code on the host machine.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "tomcat",
+      "java",
+      "application"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-28986"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-38856",
+    "description": "Apache OFBiz Remote Code Execution Vulnerability allows unauthenticated remote attackers to execute code on the server via pre-auth endpoint bypass.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "tomcat",
+      "java",
+      "application"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-38856"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-4577",
+    "description": "PHP CGI Argument Injection Vulnerability allows unauthenticated remote attackers to execute arbitrary code on Windows servers using Best-Fit character encoding.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "iis",
+      "windows:server",
+      "php"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-4577"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-3094",
+    "description": "Malicious code was discovered in the upstream tarballs of xz, starting with version 5.6.0. Through a series of complex obfuscations, the liblzma build process extracts a prebuilt object file modifying OpenSSH authentication.",
+    "cvss_score": 10.0,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "ubuntu",
+      "rhel",
+      "linux",
+      "openssh"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-3094"
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-48788",
+    "description": "Fortinet FortiClientEMS SQL injection vulnerability allows an unauthenticated attacker to execute unauthorized code or commands via specially crafted requests.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "sql:server",
+      "iis",
+      "windows:server"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-48788"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-6387",
+    "description": "A signal handler race condition vulnerability in OpenSSH Server (sshd) allows unauthenticated remote code execution as root on glibc-based Linux systems (regreSSHion).",
+    "cvss_score": 8.1,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "ubuntu",
+      "rhel",
+      "linux",
+      "openssh"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "exploit-db"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-6387"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-21683",
+    "description": "Atlassian Confluence Server and Data Center allows an authenticated attacker to execute arbitrary code via template injection in the macro browser.",
+    "cvss_score": 8.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "tomcat",
+      "java",
+      "application"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": false,
+    "exploit_sources": [
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-21683"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-23652",
+    "description": "BuildKit allows an attacker who controls the Dockerfile build process to delete arbitrary files from the host container running BuildKit.",
+    "cvss_score": 8.6,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:N/I:H/A:N",
+    "severity": "HIGH",
+    "affected_software": [
+      "docker",
+      "kubernetes",
+      "jenkins"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": false,
+    "exploit_sources": [
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-23652"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-23651",
+    "description": "BuildKit allows a malicious Dockerfile to mount cache mounts in unauthorized paths, resulting in subversion of container isolation and host filesystem manipulation.",
+    "cvss_score": 8.7,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N",
+    "severity": "HIGH",
+    "affected_software": [
+      "docker",
+      "kubernetes",
+      "jenkins"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": false,
+    "exploit_sources": [
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-23651"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-23653",
+    "description": "BuildKit allows a container build step to execute custom privilege escalation via custom interactive containers on the host daemon.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "docker",
+      "kubernetes",
+      "jenkins"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": false,
+    "exploit_sources": [
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-23653"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-38077",
+    "description": "Windows Remote Desktop Licensing Service Remote Code Execution Vulnerability (MadLicense). Allows unauthenticated remote attackers to execute code as SYSTEM on Windows Server.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "windows:server",
+      "adp",
+      "veeam"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github",
+      "poc"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-38077"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-20656",
+    "description": "Microsoft Visual Studio elevation of privilege vulnerability in DbgX.LiveDump.exe allows a local attacker to execute code with elevated privileges.",
+    "cvss_score": 7.8,
+    "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "windows:server",
+      "workstation"
+    ],
+    "attack_vector": "LOCAL",
+    "has_exploit": false,
+    "cisa_kev": false,
+    "exploit_sources": [],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-20656"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-26169",
+    "description": "Windows Error Reporting Service elevation of privilege vulnerability exploited by Black Basta ransomware affiliates to escalate privileges to SYSTEM.",
+    "cvss_score": 7.8,
+    "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "windows:server",
+      "exchange"
+    ],
+    "attack_vector": "LOCAL",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "symantec"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-26169"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-30078",
+    "description": "Windows Wi-Fi Driver Remote Code Execution Vulnerability allows an unauthenticated attacker to send malicious packets to an affected system within proximity.",
+    "cvss_score": 8.8,
+    "cvss_vector": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "windows:server",
+      "workstation"
+    ],
+    "attack_vector": "ADJACENT",
+    "has_exploit": true,
+    "cisa_kev": false,
+    "exploit_sources": [
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-30078"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-43491",
+    "description": "Microsoft Windows Update Servicing Stack Remote Code Execution Vulnerability allows rollback of fixes for previously mitigated vulnerabilities.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "windows:server",
+      "exchange",
+      "adp"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-43491"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-38112",
+    "description": "Windows MSHTML Platform Spoofing Vulnerability exploited in targeted attacks using malicious Internet Shortcut (.URL) files executed through Internet Explorer mode.",
+    "cvss_score": 7.5,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H",
+    "severity": "HIGH",
+    "affected_software": [
+      "windows:server",
+      "workstation"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "trendmicro"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-38112"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-21410",
+    "description": "Microsoft Exchange Server elevation of privilege vulnerability allows an attacker to relay NetNTLM hashes to authenticate as another client and execute privileged actions.",
+    "cvss_score": 9.8,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "microsoft:exchange",
+      "outlook",
+      "mail"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "metasploit"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-21410"
+    ]
+  },
+  {
+    "cve_id": "CVE-2024-20674",
+    "description": "Windows Kerberos Security Feature Bypass Vulnerability allows an unauthenticated attacker to spoof a Kerberos authentication ticket and impersonate arbitrary domain identities.",
+    "cvss_score": 9.0,
+    "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H",
+    "severity": "CRITICAL",
+    "affected_software": [
+      "keycloak:22",
+      "openldap",
+      "auth"
+    ],
+    "attack_vector": "NETWORK",
+    "has_exploit": true,
+    "cisa_kev": true,
+    "exploit_sources": [
+      "cisa_kev",
+      "github"
+    ],
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-20674"
+    ]
+  }
+]

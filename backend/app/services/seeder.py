@@ -13,6 +13,8 @@ or can be triggered manually via admin endpoint.
 
 import asyncio
 import random
+import json
+from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -23,6 +25,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.asset import Asset, AssetType, ExposureLevel, AssetCriticality
 from app.models.cve import CVE
 from app.models.risk import Risk, RiskScore, RiskStatus
+from app.models.incident import Incident, IncidentSeverity, IncidentStatus
+from app.models.playbook import Playbook
+from app.services.playbook_service import PlaybookService
+from app.ledger.chain import get_ledger, LedgerEventTypes
 from app.services.gemini_service import gemini_service, GeminiServiceError
 from app.risk_engine.bwvs import BWVSCalculator
 
@@ -446,10 +452,15 @@ class DatabaseSeeder:
                 )
             
             await self.db.flush()
-            logger.info("CVEs stored", count=len(stored_cves))
+            logger.info("CVEs stored from API", count=len(stored_cves))
+            
+            # If API fetch succeeded but returned 0 results, fall back to sample_cves.json
+            if not stored_cves:
+                logger.warning("API returned 0 CVEs; falling back to sample_cves.json")
+                stored_cves = await self._create_fallback_cves()
             
         except Exception as e:
-            logger.error("Failed to fetch CVEs", error=str(e))
+            logger.error("Failed to fetch CVEs from API", error=str(e))
             # Continue with fallback data if fetch fails
             stored_cves = await self._create_fallback_cves()
         
@@ -459,61 +470,42 @@ class DatabaseSeeder:
         return stored_cves
     
     async def _create_fallback_cves(self) -> List[CVE]:
-        """Create fallback CVE data if API fetch fails."""
-        logger.warning("Using fallback CVE data")
+        """Create fallback CVE data by loading sample_cves.json or built-in defaults."""
+        logger.warning("Loading CVE demo data from sample_cves.json")
         
-        fallback_cves = [
-            {
-                "cve_id": "CVE-2024-21887",
-                "description": "A command injection vulnerability in Ivanti Connect Secure and Ivanti Policy Secure web components allows an authenticated administrator to send specially crafted requests and execute arbitrary commands on the appliance.",
-                "cvss_score": 9.1,
-                "severity": "CRITICAL",
-                "affected_software": ["ivanti:connect_secure", "ivanti:policy_secure"],
-                "has_exploit": True,
-                "cisa_kev": True,
-                "exploit_sources": ["cisa_kev", "github"],
-            },
-            {
-                "cve_id": "CVE-2024-1709",
-                "description": "ConnectWise ScreenConnect versions prior to 23.9.8 suffer from an authentication bypass vulnerability that allows an attacker to bypass authentication on the server.",
-                "cvss_score": 10.0,
-                "severity": "CRITICAL",
-                "affected_software": ["connectwise:screenconnect"],
-                "has_exploit": True,
-                "cisa_kev": True,
-                "exploit_sources": ["cisa_kev", "exploit-db"],
-            },
-            {
-                "cve_id": "CVE-2024-3400",
-                "description": "A command injection vulnerability in the GlobalProtect feature of Palo Alto Networks PAN-OS software enables an unauthenticated attacker to execute arbitrary code with root privileges on the firewall.",
-                "cvss_score": 10.0,
-                "severity": "CRITICAL",
-                "affected_software": ["paloaltonetworks:pan-os"],
-                "has_exploit": True,
-                "cisa_kev": True,
-                "exploit_sources": ["cisa_kev", "github"],
-            },
-            {
-                "cve_id": "CVE-2024-20353",
-                "description": "A vulnerability in the management and VPN web servers for Cisco Adaptive Security Appliance (ASA) Software could allow an unauthenticated, remote attacker to cause the device to reload unexpectedly, resulting in a denial of service (DoS) condition.",
-                "cvss_score": 8.6,
-                "severity": "HIGH",
-                "affected_software": ["cisco:adaptive_security_appliance"],
-                "has_exploit": True,
-                "cisa_kev": True,
-                "exploit_sources": ["cisa_kev"],
-            },
-            {
-                "cve_id": "CVE-2024-27198",
-                "description": "JetBrains TeamCity before 2023.11.4 allows authentication bypass leading to RCE on TeamCity Server.",
-                "cvss_score": 9.8,
-                "severity": "CRITICAL",
-                "affected_software": ["jetbrains:teamcity"],
-                "has_exploit": True,
-                "cisa_kev": True,
-                "exploit_sources": ["cisa_kev", "metasploit"],
-            },
-        ]
+        sample_path = Path(__file__).resolve().parent.parent / "data" / "sample_cves.json"
+        fallback_cves = []
+        if sample_path.exists():
+            try:
+                with open(sample_path, "r", encoding="utf-8") as f:
+                    fallback_cves = json.load(f)
+                logger.info("Loaded sample CVEs from file", count=len(fallback_cves), path=str(sample_path))
+            except Exception as e:
+                logger.error("Failed to load sample_cves.json", error=str(e))
+        
+        if not fallback_cves:
+            fallback_cves = [
+                {
+                    "cve_id": "CVE-2024-21887",
+                    "description": "A command injection vulnerability in Ivanti Connect Secure and Ivanti Policy Secure web components.",
+                    "cvss_score": 9.1,
+                    "severity": "CRITICAL",
+                    "affected_software": ["cisco:anyconnect", "vpn", "gateway"],
+                    "has_exploit": True,
+                    "cisa_kev": True,
+                    "exploit_sources": ["cisa_kev", "github"],
+                },
+                {
+                    "cve_id": "CVE-2024-3400",
+                    "description": "A command injection vulnerability in Palo Alto Networks PAN-OS.",
+                    "cvss_score": 10.0,
+                    "severity": "CRITICAL",
+                    "affected_software": ["f5:advanced_waf", "waf", "firewall"],
+                    "has_exploit": True,
+                    "cisa_kev": True,
+                    "exploit_sources": ["cisa_kev", "github"],
+                },
+            ]
         
         stored = []
         for cve_data in fallback_cves:
@@ -526,13 +518,16 @@ class DatabaseSeeder:
             
             cve = CVE(
                 cve_id=cve_data["cve_id"],
-                description=cve_data["description"],
-                cvss_score=cve_data["cvss_score"],
-                severity=cve_data["severity"],
-                affected_software=cve_data["affected_software"],
-                has_exploit=cve_data["has_exploit"],
-                cisa_kev=cve_data["cisa_kev"],
-                exploit_sources=cve_data["exploit_sources"],
+                description=cve_data.get("description", "")[:5000],
+                cvss_score=float(cve_data.get("cvss_score", 7.5)),
+                cvss_vector=cve_data.get("cvss_vector"),
+                severity=cve_data.get("severity", "HIGH"),
+                affected_software=cve_data.get("affected_software", []),
+                attack_vector=cve_data.get("attack_vector", "NETWORK"),
+                has_exploit=cve_data.get("has_exploit", False),
+                cisa_kev=cve_data.get("cisa_kev", False),
+                exploit_sources=cve_data.get("exploit_sources", []),
+                references=cve_data.get("references", []),
                 published_date=datetime.utcnow() - timedelta(days=random.randint(1, 30)),
                 is_processed=False
             )
@@ -540,6 +535,7 @@ class DatabaseSeeder:
             stored.append(cve)
         
         await self.db.flush()
+        logger.info("Fallback CVEs stored", count=len(stored))
         return stored
     
     async def enrich_cve_with_ai(self, cve: CVE) -> Dict[str, Any]:
@@ -719,9 +715,6 @@ class DatabaseSeeder:
             # Enrich CVE with AI
             enrichment = await self.enrich_cve_with_ai(cve)
             
-            # Add delay to avoid rate limiting
-            await asyncio.sleep(0.5)
-            
             # Match to assets
             matched_assets = self.match_cve_to_assets(cve, assets, enrichment)
             
@@ -884,6 +877,125 @@ class DatabaseSeeder:
         
         await self.db.flush()
     
+    async def seed_playbooks(self) -> List[Playbook]:
+        """Seed default playbooks."""
+        ps = PlaybookService(self.db)
+        existing_result = await self.db.execute(select(func.count(Playbook.id)))
+        count = existing_result.scalar() or 0
+        if count == 0:
+            playbooks = await ps.create_default_playbooks()
+            logger.info("Playbooks seeded", count=len(playbooks))
+            return playbooks
+        result = await self.db.execute(select(Playbook))
+        return list(result.scalars().all())
+
+    async def seed_incidents(self, assets: List[Asset], risks: List[Risk]) -> List[Incident]:
+        """Seed realistic security incidents linked to assets and risks."""
+        existing_result = await self.db.execute(select(func.count(Incident.id)))
+        count = existing_result.scalar() or 0
+        if count > 0:
+            result = await self.db.execute(select(Incident))
+            return list(result.scalars().all())
+
+        incident_templates = [
+            {
+                "title": "Active Lateral Movement Detected via SMB",
+                "description": "Unusual SMB sessions and pass-the-hash patterns detected across internal network segments.",
+                "severity": IncidentSeverity.CRITICAL,
+                "status": IncidentStatus.RESPONDING,
+                "iocs": {"ips": ["185.220.101.42", "91.215.85.17"], "hashes": ["a1b2c3d4e5f6789012345678abcdef12"]},
+                "timeline": [
+                    {"timestamp": (datetime.utcnow() - timedelta(minutes=45)).isoformat(), "event": "IDS Alert", "details": "Suspicious SMB Named Pipe connection"},
+                    {"timestamp": (datetime.utcnow() - timedelta(minutes=30)).isoformat(), "event": "Analyst Triage", "details": "Confirmed non-standard administrative tooling"},
+                    {"timestamp": (datetime.utcnow() - timedelta(minutes=10)).isoformat(), "event": "Containment Staged", "details": "Network micro-segmentation rule prepared"}
+                ]
+            },
+            {
+                "title": "Suspected Credential Stuffing Campaign on Public API",
+                "description": "High volume of failed authentication requests from distributed foreign residential ASNs.",
+                "severity": IncidentSeverity.HIGH,
+                "status": IncidentStatus.OPEN,
+                "iocs": {"ips": ["194.156.98.22", "45.155.205.8"], "user_agents": ["python-requests/2.31.0"]},
+                "timeline": [
+                    {"timestamp": (datetime.utcnow() - timedelta(hours=2)).isoformat(), "event": "WAF Anomaly", "details": "Rate limit exceeded on /api/v2/auth"},
+                    {"timestamp": (datetime.utcnow() - timedelta(hours=1)).isoformat(), "event": "SOC Escalation", "details": "IP reputation confirms known proxy network"}
+                ]
+            },
+            {
+                "title": "Unauthenticated RCE Exploit Probe on VPN Gateway",
+                "description": "Exploit payload matching CVE-2024-21887 targeting external VPN gateway interface.",
+                "severity": IncidentSeverity.CRITICAL,
+                "status": IncidentStatus.OPEN,
+                "iocs": {"ips": ["23.106.215.14"], "signatures": ["sig:cisco_web_cmd_exec"]},
+                "timeline": [
+                    {"timestamp": (datetime.utcnow() - timedelta(minutes=20)).isoformat(), "event": "Threat Intel Match", "details": "Source IP flagged in CISA KEV active scan feed"}
+                ]
+            },
+            {
+                "title": "Anomalous Database Query Volume on Customer CRM",
+                "description": "Automated exfiltration query spike detected querying credit card and identity fields.",
+                "severity": IncidentSeverity.MEDIUM,
+                "status": IncidentStatus.RESOLVED,
+                "iocs": {"query_patterns": ["SELECT * FROM pii_records WHERE id > 0 LIMIT 50000"]},
+                "timeline": [
+                    {"timestamp": (datetime.utcnow() - timedelta(hours=5)).isoformat(), "event": "Database Audit", "details": "Unusual volume threshold breached"},
+                    {"timestamp": (datetime.utcnow() - timedelta(hours=1)).isoformat(), "event": "Session Revocation", "details": "Service token rotated"}
+                ]
+            }
+        ]
+
+        created_incidents = []
+        for i, tpl in enumerate(incident_templates):
+            risk_id = risks[i].id if i < len(risks) else None
+            asset_id = [assets[i].id] if i < len(assets) else []
+            inc = Incident(
+                title=tpl["title"],
+                description=tpl["description"],
+                severity=tpl["severity"],
+                status=tpl["status"],
+                risk_id=risk_id,
+                affected_assets=[str(a) for a in asset_id],
+                iocs=tpl.get("iocs", {}),
+                timeline=tpl.get("timeline", [])
+            )
+            self.db.add(inc)
+            created_incidents.append(inc)
+
+        await self.db.flush()
+        logger.info("Incidents seeded", count=len(created_incidents))
+        return created_incidents
+
+    async def seed_ledger(self, assets: List[Asset], risks: List[Risk], incidents: List[Incident]) -> int:
+        """Seed ledger blocks to provide immediate immutable audit history."""
+        ledger = get_ledger()
+        if len(ledger.chain) <= 1:
+            if len(ledger.chain) == 0:
+                ledger.create_genesis_block()
+            
+            ledger.add_block(
+                event_type=LedgerEventTypes.ACTION_TAKEN,
+                data={"asset_count": len(assets), "environment": "enterprise-prod", "action": "asset_inventory_synced"},
+                actor="system:discovery-agent"
+            )
+            ledger.add_block(
+                event_type=LedgerEventTypes.RISK_CALCULATED,
+                data={"risks_calculated": len(risks), "model": "BWVS-v1", "top_risk_cve": risks[0].cve_id if risks else "N/A"},
+                actor="system:risk-engine"
+            )
+            for inc in incidents[:3]:
+                severity_str = inc.severity.value if hasattr(inc.severity, "value") else str(inc.severity)
+                ledger.add_block(
+                    event_type=LedgerEventTypes.INCIDENT_CREATED,
+                    data={"incident_id": str(inc.id), "title": inc.title, "severity": severity_str},
+                    actor="system:alert-correlator"
+                )
+            ledger.add_block(
+                event_type=LedgerEventTypes.PLAYBOOK_TRIGGERED,
+                data={"playbook": "Malware Containment", "action": "stage-ready"},
+                actor="system:soar-engine"
+            )
+        return len(ledger.chain)
+
     async def run_full_seed(self) -> Dict[str, Any]:
         """
         Run the complete seeding pipeline.
@@ -907,6 +1019,15 @@ class DatabaseSeeder:
             
             # 3. Create risks
             risks = await self.create_risks(cves, assets, min_risks=20)
+
+            # 4. Seed default playbooks
+            playbooks = await self.seed_playbooks()
+
+            # 5. Seed realistic incidents
+            incidents = await self.seed_incidents(assets, risks)
+
+            # 6. Seed blockchain audit trail
+            blocks_count = await self.seed_ledger(assets, risks, incidents)
             
             # Commit all changes
             await self.db.commit()
@@ -918,6 +1039,9 @@ class DatabaseSeeder:
                 "assets_created": len(assets),
                 "cves_stored": len(cves),
                 "risks_created": len(risks),
+                "playbooks_created": len(playbooks),
+                "incidents_created": len(incidents),
+                "ledger_blocks": blocks_count,
                 "elapsed_seconds": elapsed,
                 "timestamp": datetime.utcnow().isoformat()
             }

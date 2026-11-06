@@ -178,8 +178,10 @@ docker-compose.override.yml
 *.sqlite
 *.sqlite3
 *.db
-data/
-postgres-data/
+/data/
+!backend/app/data/
+postgres-/data/
+!backend/app/data/
 
 # =========================
 # Testing
@@ -213,7 +215,8 @@ backend/*.log
 
 # Local database files
 backend/*.db
-backend/data/
+backend//data/
+!backend/app/data/
 
 # ML artifacts (models, outputs)
 *.pkl
