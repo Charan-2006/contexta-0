@@ -18,10 +18,21 @@ is_sqlite = settings.database_url.startswith("sqlite")
 
 # Async engine for FastAPI
 if is_sqlite:
-    # SQLite doesn't support pool_size/max_overflow
+    # SQLite configuration for local development
     async_engine = create_async_engine(
         settings.database_url,
         echo=settings.debug,
+        connect_args={"check_same_thread": False},
+    )
+    sync_url = (
+        settings.database_sync_url
+        if settings.database_sync_url.startswith("sqlite")
+        else settings.database_url.replace("sqlite+aiosqlite:", "sqlite:")
+    )
+    sync_engine = create_engine(
+        sync_url,
+        echo=settings.debug,
+        connect_args={"check_same_thread": False},
     )
 else:
     async_engine = create_async_engine(
@@ -31,6 +42,11 @@ else:
         pool_size=10,
         max_overflow=20,
     )
+    sync_engine = create_engine(
+        settings.database_sync_url,
+        echo=settings.debug,
+        pool_pre_ping=True,
+    )
 
 # Async session factory
 AsyncSessionLocal = async_sessionmaker(
@@ -39,13 +55,6 @@ AsyncSessionLocal = async_sessionmaker(
     expire_on_commit=False,
     autoflush=False,
     autocommit=False,
-)
-
-# Sync engine for Alembic migrations
-sync_engine = create_engine(
-    settings.database_sync_url,
-    echo=settings.debug,
-    pool_pre_ping=True,
 )
 
 # Sync session factory
@@ -59,42 +68,17 @@ SyncSessionLocal = sessionmaker(
 Base = declarative_base()
 
 
-_db_available = True
-
-async def get_db():
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """
-    Dependency that provides a database session.
-    Yields None if the database is unavailable (e.g. no PostgreSQL running).
+    Dependency that provides an async database session.
     """
-    global _db_available
-    if not _db_available:
-        yield None
-        return
-    
-    try:
-        session = AsyncSessionLocal()
-    except Exception:
-        _db_available = False
-        yield None
-        return
-    
-    try:
-        yield session
+    async with AsyncSessionLocal() as session:
         try:
+            yield session
             await session.commit()
         except Exception:
-            _db_available = False
-    except Exception:
-        try:
             await session.rollback()
-        except Exception:
-            _db_available = False
-        raise
-    finally:
-        try:
-            await session.close()
-        except Exception:
-            _db_available = False
+            raise
 
 
 async def init_db() -> None:

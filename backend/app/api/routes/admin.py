@@ -171,9 +171,23 @@ async def clear_cache() -> Dict[str, str]:
     Returns:
         Confirmation message
     """
-    # TODO: Implement Redis cache clearing
+    redis_cleared = False
+    try:
+        import redis.asyncio as aioredis
+        from app.config import settings
+        r = aioredis.from_url(settings.redis_url, socket_connect_timeout=2)
+        await r.flushdb()
+        await r.aclose()
+        redis_cleared = True
+        logger.info("Redis cache cleared successfully")
+    except Exception as e:
+        logger.warning("Redis cache clearing unavailable or failed; proceeding with fallback", error=str(e))
+
     logger.info("Cache cleared")
-    return {"message": "Cache cleared successfully"}
+    return {
+        "message": "Cache cleared successfully",
+        "redis_cleared": str(redis_cleared).lower()
+    }
 
 
 @router.get("/stats")

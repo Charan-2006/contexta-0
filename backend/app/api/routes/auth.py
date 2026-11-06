@@ -5,6 +5,7 @@ Handles user authentication, registration, and token management.
 """
 
 from typing import Optional
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -155,8 +156,15 @@ async def refresh_token(
     token_data = verify_token(refresh_token, token_type="refresh")
     
     # Verify user still exists and is active
+    try:
+        user_uuid = uuid.UUID(str(token_data.user_id))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid user ID in token"
+        )
     result = await db.execute(
-        select(User).where(User.id == token_data.user_id)
+        select(User).where(User.id == user_uuid)
     )
     user = result.scalar_one_or_none()
     
@@ -186,8 +194,15 @@ async def get_current_user_info(
     """
     Get current authenticated user's information.
     """
+    try:
+        user_uuid = uuid.UUID(str(current_user.user_id))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid user ID in token"
+        )
     result = await db.execute(
-        select(User).where(User.id == current_user.user_id)
+        select(User).where(User.id == user_uuid)
     )
     user = result.scalar_one_or_none()
     

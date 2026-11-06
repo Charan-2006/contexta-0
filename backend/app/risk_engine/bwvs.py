@@ -66,11 +66,51 @@ AI_Relevance_Score (0-10):
     | <25                 | 2     |
 """
 
-from dataclasses import dataclass
-from typing import Dict, Any, Optional
+from dataclasses import dataclass, field
+from typing import Dict, Any, Optional, Union
 import structlog
 
 logger = structlog.get_logger()
+
+
+@dataclass
+class BWVSInput:
+    """Input parameters for BWVS calculation."""
+    cvss_score: float = 0.0
+    exploit_available: bool = False
+    exposure_level: str = "internal"
+    asset_criticality: str = "medium"
+    business_impact: str = "moderate"
+    ai_relevance_score: float = 0.5
+
+    def __post_init__(self):
+        # Validate CVSS score bounds
+        if not (0.0 <= self.cvss_score <= 10.0):
+            raise ValueError(f"CVSS score must be between 0.0 and 10.0, got {self.cvss_score}")
+
+
+class BWVSResult(dict):
+    """
+    BWVS calculation result supporting both dictionary indexing and property access.
+    """
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.__dict__ = self
+
+    @property
+    def bwvs_score(self) -> float:
+        return self.get("final_bwvs", 0.0)
+
+    @property
+    def risk_level(self) -> str:
+        score = self.bwvs_score
+        if score >= 80.0:
+            return "critical"
+        elif score >= 60.0:
+            return "high"
+        elif score >= 40.0:
+            return "medium"
+        return "low"
 
 
 @dataclass
@@ -106,20 +146,16 @@ class BWVSCalculator:
     
     Calculates risk scores by combining technical vulnerability data
     with business context and AI-derived relevance.
-    
-    Example:
-        calculator = BWVSCalculator()
-        score = calculator.calculate(
-            cvss_score=8.5,
-            exploit_activity_score=10,  # Public exploit exists
-            exposure_score=10,          # Internet-facing
-            criticality_score=10,       # Payment system
-            business_impact_score=10,   # High revenue impact
-            ai_relevance_percentage=95  # Highly relevant
-        )
-        print(score["final_bwvs"])  # Output: 95.0
     """
     
+    # Weight constants for testing and configuration
+    WEIGHT_CVSS = 0.20
+    WEIGHT_EXPLOIT = 0.20
+    WEIGHT_EXPOSURE = 0.15
+    WEIGHT_ASSET_CRIT = 0.20
+    WEIGHT_BUSINESS = 0.15
+    WEIGHT_AI_RELEVANCE = 0.10
+
     # Scoring constants
     EXPLOIT_SCORES = {
         "public_exploit": 10,
@@ -130,16 +166,30 @@ class BWVSCalculator:
     
     EXPOSURE_SCORES = {
         "internet_facing": 10,
-        "vpn": 7,
+        "dmz": 8,
+        "internal_broad": 5,
         "internal": 4,
+        "internal_segmented": 2,
         "isolated": 1
     }
     
     CRITICALITY_SCORES = {
+        "critical": 10,
         "payment_payroll": 10,
+        "high": 8,
         "core_backend": 8,
+        "medium": 5,
         "crm_hr": 6,
+        "low": 1,
         "dev_test": 3
+    }
+    
+    BUSINESS_IMPACT_SCORES = {
+        "catastrophic": 10,
+        "major": 7,
+        "moderate": 4,
+        "minor": 2,
+        "minimal": 1
     }
     
     BUSINESS_IMPACT_THRESHOLDS = [
@@ -160,37 +210,48 @@ class BWVSCalculator:
     def __init__(self, weights: Optional[BWVSWeights] = None):
         """
         Initialize calculator with optional custom weights.
-        
-        Args:
-            weights: Custom weights (defaults to standard weights)
         """
-        self.weights = weights or BWVSWeights()
+        self.weights = weights or BWVSWeights(
+            cvss=self.WEIGHT_CVSS,
+            exploit_activity=self.WEIGHT_EXPLOIT,
+            exposure_level=self.WEIGHT_EXPOSURE,
+            asset_criticality=self.WEIGHT_ASSET_CRIT,
+            business_impact=self.WEIGHT_BUSINESS,
+            ai_relevance=self.WEIGHT_AI_RELEVANCE
+        )
         if not self.weights.validate():
             logger.warning("BWVS weights do not sum to 1.0")
     
     def calculate(
         self,
-        cvss_score: float,
-        exploit_activity_score: int,
-        exposure_score: int,
-        criticality_score: int,
-        business_impact_score: int,
-        ai_relevance_percentage: float
-    ) -> Dict[str, Any]:
+        input_or_cvss: Any = None,
+        exploit_activity_score: Optional[int] = None,
+        exposure_score: Optional[int] = None,
+        criticality_score: Optional[int] = None,
+        business_impact_score: Optional[int] = None,
+        ai_relevance_percentage: Optional[float] = None,
+        **kwargs
+    ) -> BWVSResult:
         """
         Calculate the Business-Weighted Vulnerability Score.
-        
-        Args:
-            cvss_score: CVSS v3 base score (0-10)
-            exploit_activity_score: Exploit availability score (0-10)
-            exposure_score: Asset exposure level score (0-10)
-            criticality_score: Asset criticality score (0-10)
-            business_impact_score: Business impact score (0-10)
-            ai_relevance_percentage: AI relevance (0-100%)
-            
-        Returns:
-            Dictionary containing all component scores and final BWVS
+        Supports both BWVSInput object and separate scalar parameters.
         """
+        if isinstance(input_or_cvss, BWVSInput):
+            cvss_score = input_or_cvss.cvss_score
+            exploit_activity_score = 10 if input_or_cvss.exploit_available else 0
+            exposure_score = self.EXPOSURE_SCORES.get(input_or_cvss.exposure_level.lower(), 4)
+            criticality_score = self.CRITICALITY_SCORES.get(input_or_cvss.asset_criticality.lower(), 5)
+            business_impact_score = self.BUSINESS_IMPACT_SCORES.get(input_or_cvss.business_impact.lower(), 4)
+            ai_score = input_or_cvss.ai_relevance_score
+            ai_relevance_percentage = (ai_score * 100) if ai_score <= 1.0 else ai_score
+        else:
+            cvss_score = float(input_or_cvss) if input_or_cvss is not None else kwargs.get("cvss_score", 0.0)
+            exploit_activity_score = exploit_activity_score if exploit_activity_score is not None else kwargs.get("exploit_activity_score", 0)
+            exposure_score = exposure_score if exposure_score is not None else kwargs.get("exposure_score", 0)
+            criticality_score = criticality_score if criticality_score is not None else kwargs.get("criticality_score", 0)
+            business_impact_score = business_impact_score if business_impact_score is not None else kwargs.get("business_impact_score", 0)
+            ai_relevance_percentage = ai_relevance_percentage if ai_relevance_percentage is not None else kwargs.get("ai_relevance_percentage", 0.0)
+
         # Validate and clamp inputs to valid ranges
         cvss_score = self._clamp(cvss_score, 0, 10)
         exploit_activity_score = self._clamp(exploit_activity_score, 0, 10)
@@ -212,10 +273,9 @@ class BWVSCalculator:
         )
         
         # Scale to 0-100
-        final_bwvs = weighted_sum * 10
-        final_bwvs = round(final_bwvs, 2)
+        final_bwvs = round(weighted_sum * 10, 2)
         
-        result = {
+        result = BWVSResult({
             "cvss_score": cvss_score,
             "exploit_activity": exploit_activity_score,
             "exposure_level": exposure_score,
@@ -232,7 +292,7 @@ class BWVSCalculator:
                 "business_impact": self.weights.business_impact,
                 "ai_relevance": self.weights.ai_relevance
             }
-        }
+        })
         
         logger.debug("Calculated BWVS", **result)
         return result

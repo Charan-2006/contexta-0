@@ -4,6 +4,15 @@ Contexta Backend - Password Utilities
 Password hashing and verification using bcrypt.
 """
 
+import types
+import bcrypt
+
+# Compatibility patch for passlib expecting bcrypt.__about__.__version__
+if not hasattr(bcrypt, "__about__"):
+    bcrypt.__about__ = types.SimpleNamespace(
+        __version__=getattr(bcrypt, "__version__", "4.0.0")
+    )
+
 from passlib.context import CryptContext
 import structlog
 

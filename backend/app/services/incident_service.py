@@ -20,6 +20,18 @@ from app.twin.engine import get_twin_engine
 logger = structlog.get_logger()
 
 
+def to_uuid(val: Any) -> Optional[UUID]:
+    """Safely convert value to UUID or return None."""
+    if val is None:
+        return None
+    if isinstance(val, UUID):
+        return val
+    try:
+        return UUID(str(val))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 class IncidentService:
     """
     Service for managing security incidents.
@@ -61,19 +73,30 @@ class IncidentService:
         Returns:
             Created Incident model
         """
+        # Convert IDs safely to UUIDs
+        risk_uid = to_uuid(risk_id)
+        created_by_uid = to_uuid(created_by)
+        
+        # Ensure severity enum
+        if isinstance(severity, str):
+            try:
+                severity = IncidentSeverity(severity)
+            except ValueError:
+                severity = IncidentSeverity.MEDIUM
+
         incident = Incident(
             title=title,
             description=description,
-            risk_id=risk_id,
+            risk_id=risk_uid,
             severity=severity,
-            created_by=created_by,
+            created_by=created_by_uid,
             assigned_to=assigned_to,
-            affected_assets=affected_assets or [],
+            affected_assets=[str(a) for a in (affected_assets or [])],
             iocs=iocs or {},
             timeline=[{
                 "timestamp": datetime.utcnow().isoformat(),
                 "event": "Incident created",
-                "details": f"Incident created with severity: {severity.value}"
+                "details": f"Incident created with severity: {severity.value if hasattr(severity, 'value') else severity}"
             }]
         )
         self.db.add(incident)
@@ -98,45 +121,70 @@ class IncidentService:
     
     async def get_by_id(self, id: UUID) -> Optional[Incident]:
         """Get incident by ID with related data."""
+        uid = to_uuid(id)
+        if not uid:
+            return None
         result = await self.db.execute(
             select(Incident)
             .options(
-                selectinload(Incident.risk),
-                selectinload(Incident.analyses)
+                selectinload(Incident.risk)
             )
-            .where(Incident.id == id)
+            .where(Incident.id == uid)
         )
         return result.scalar_one_or_none()
+
+    async def get_incident(self, incident_id: Any) -> Optional[Incident]:
+        """Get incident by ID string or UUID."""
+        return await self.get_by_id(incident_id)
     
     async def update_incident(
         self,
-        incident: Incident,
-        update_data: Dict[str, Any],
-        updated_by: UUID = None
-    ) -> Incident:
+        incident_or_id: Any,
+        update_data: Any,
+        updated_by: Any = None
+    ) -> Optional[Incident]:
         """
         Update an existing incident.
         
         Args:
-            incident: Incident to update
-            update_data: Fields to update
+            incident_or_id: Incident model or incident ID
+            update_data: Fields to update (dict or schema)
             updated_by: User who made the update
             
         Returns:
-            Updated Incident model
+            Updated Incident model or None
         """
+        if isinstance(incident_or_id, Incident):
+            incident = incident_or_id
+        else:
+            incident = await self.get_incident(incident_or_id)
+            if not incident:
+                return None
+        
+        data_dict = update_data.model_dump(exclude_unset=True) if hasattr(update_data, "model_dump") else (update_data or {})
         old_status = incident.status
         
-        for key, value in update_data.items():
+        for key, value in data_dict.items():
             if hasattr(incident, key) and value is not None:
+                if key == "status" and isinstance(value, str):
+                    try:
+                        value = IncidentStatus(value)
+                    except ValueError:
+                        pass
+                elif key == "severity" and isinstance(value, str):
+                    try:
+                        value = IncidentSeverity(value)
+                    except ValueError:
+                        pass
                 setattr(incident, key, value)
         
         incident.updated_at = datetime.utcnow()
         
         # Add timeline event if status changed
-        if "status" in update_data and update_data["status"] != old_status:
+        if "status" in data_dict and incident.status != old_status:
+            status_val = incident.status.value if hasattr(incident.status, "value") else incident.status
             incident.add_timeline_event(
-                f"Status changed to {update_data['status'].value}",
+                f"Status changed to {status_val}",
                 f"Changed by user {updated_by}" if updated_by else None
             )
         
@@ -149,10 +197,59 @@ class IncidentService:
             actor=str(updated_by) if updated_by else "system",
             resource_type="incident",
             resource_id=str(incident.id),
-            data={"updates": list(update_data.keys())}
+            data={"updates": list(data_dict.keys())}
         )
         
         return incident
+
+    async def start_response(
+        self,
+        incident_id: Any,
+        initiated_by: Any = None
+    ) -> Optional[Incident]:
+        """Start incident response workflow."""
+        incident = await self.get_incident(incident_id)
+        if not incident:
+            return None
+        incident.status = IncidentStatus.RESPONDING
+        incident.add_timeline_event(
+            "Incident response started",
+            f"Response initiated by user {initiated_by}" if initiated_by else None
+        )
+        await self.db.flush()
+        return incident
+
+    async def close_incident(
+        self,
+        incident_id: Any,
+        resolution_notes: str = "Closed",
+        closed_by: Any = None
+    ) -> Optional[Incident]:
+        """Close an incident."""
+        incident = await self.get_incident(incident_id)
+        if not incident:
+            return None
+        incident.status = IncidentStatus.CLOSED
+        incident.resolution = resolution_notes
+        incident.resolved_at = datetime.utcnow()
+        incident.add_timeline_event("Incident closed", resolution_notes)
+        await self.db.flush()
+        ledger_service = LedgerService(self.db)
+        await ledger_service.record_action(
+            action_type="incident_closed",
+            actor=str(closed_by) if closed_by else "system",
+            resource_type="incident",
+            resource_id=str(incident.id),
+            data={"resolution": resolution_notes}
+        )
+        return incident
+
+    async def get_timeline(self, incident_id: Any) -> Optional[List[Dict[str, Any]]]:
+        """Get timeline events for an incident."""
+        incident = await self.get_incident(incident_id)
+        if not incident:
+            return None
+        return incident.timeline or []
     
     async def add_timeline_event(
         self,

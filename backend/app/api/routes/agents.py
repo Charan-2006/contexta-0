@@ -576,9 +576,9 @@ async def analyze_incident(
         "id": str(incident.id),
         "title": incident.title,
         "description": incident.description,
-        "severity": incident.severity,
-        "type": incident.incident_type,
-        "status": incident.status,
+        "severity": incident.severity.value if hasattr(incident.severity, "value") else str(incident.severity),
+        "type": getattr(incident, "incident_type", "security_incident"),
+        "status": incident.status.value if hasattr(incident.status, "value") else str(incident.status),
         "created_at": incident.created_at.isoformat() if incident.created_at else None
     }
     

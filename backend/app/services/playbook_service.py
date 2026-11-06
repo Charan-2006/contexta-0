@@ -18,6 +18,18 @@ from app.services.ledger_service import LedgerService
 logger = structlog.get_logger()
 
 
+def to_uuid(val: Any) -> Optional[UUID]:
+    """Safely convert value to UUID or return None."""
+    if val is None:
+        return None
+    if isinstance(val, UUID):
+        return val
+    try:
+        return UUID(str(val))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 class PlaybookService:
     """
     Service for managing and executing playbooks.
@@ -42,26 +54,26 @@ class PlaybookService:
         Returns:
             Created Playbook model
         """
-        playbook = Playbook(**playbook_data)
+        clean_data = {k: v for k, v in playbook_data.items() if hasattr(Playbook, k)}
+        playbook = Playbook(**clean_data)
         self.db.add(playbook)
         await self.db.flush()
         logger.info("Created playbook", name=playbook.name)
         return playbook
     
-    async def get_by_id(self, id: UUID) -> Optional[Playbook]:
+    async def get_by_id(self, id: Any) -> Optional[Playbook]:
         """Get playbook by ID."""
+        uid = to_uuid(id)
+        if not uid:
+            return None
         result = await self.db.execute(
-            select(Playbook).where(Playbook.id == id)
+            select(Playbook).where(Playbook.id == uid)
         )
         return result.scalar_one_or_none()
     
-    async def get_playbook(self, playbook_id: str) -> Optional[Playbook]:
-        """Get playbook by ID string."""
-        try:
-            uuid_id = UUID(playbook_id)
-            return await self.get_by_id(uuid_id)
-        except ValueError:
-            return None
+    async def get_playbook(self, playbook_id: Any) -> Optional[Playbook]:
+        """Get playbook by ID string or UUID."""
+        return await self.get_by_id(playbook_id)
     
     async def get_by_name(self, name: str) -> Optional[Playbook]:
         """Get playbook by name."""
@@ -111,9 +123,9 @@ class PlaybookService:
     
     async def execute_playbook(
         self,
-        playbook_id: UUID,
-        incident_id: UUID = None,
-        executed_by: UUID = None,
+        playbook_id: Any,
+        incident_id: Any = None,
+        executed_by: Any = None,
         parameters: Dict[str, Any] = None
     ) -> PlaybookExecution:
         """
@@ -128,7 +140,11 @@ class PlaybookService:
         Returns:
             PlaybookExecution record
         """
-        playbook = await self.get_by_id(playbook_id)
+        playbook_uid = to_uuid(playbook_id)
+        incident_uid = to_uuid(incident_id)
+        executed_uid = to_uuid(executed_by)
+
+        playbook = await self.get_by_id(playbook_uid)
         if not playbook:
             raise ValueError(f"Playbook {playbook_id} not found")
         
@@ -137,9 +153,9 @@ class PlaybookService:
         
         # Create execution record
         execution = PlaybookExecution(
-            playbook_id=playbook_id,
-            incident_id=incident_id,
-            executed_by=executed_by,
+            playbook_id=playbook_uid,
+            incident_id=incident_uid,
+            executed_by=executed_uid,
             status=PlaybookStatus.PENDING,
             step_results=[]
         )
@@ -306,12 +322,29 @@ class PlaybookService:
                 }
             }
     
-    async def get_execution(self, execution_id: UUID) -> Optional[PlaybookExecution]:
+    async def get_execution(self, execution_id: Any) -> Optional[PlaybookExecution]:
         """Get playbook execution by ID."""
+        uid = to_uuid(execution_id)
+        if not uid:
+            return None
         result = await self.db.execute(
-            select(PlaybookExecution).where(PlaybookExecution.id == execution_id)
+            select(PlaybookExecution).where(PlaybookExecution.id == uid)
         )
         return result.scalar_one_or_none()
+
+    async def get_playbook_executions(
+        self,
+        playbook_id: Any,
+        skip: int = 0,
+        limit: int = 20
+    ) -> List[PlaybookExecution]:
+        """Get execution history for a playbook."""
+        uid = to_uuid(playbook_id)
+        if not uid:
+            return []
+        page = (skip // limit) + 1 if limit > 0 else 1
+        executions, _ = await self.list_executions(playbook_id=uid, page=page, page_size=limit)
+        return executions
     
     async def list_executions(
         self,

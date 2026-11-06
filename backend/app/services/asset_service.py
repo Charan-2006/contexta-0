@@ -16,6 +16,18 @@ from app.models.asset import Asset, AssetType, ExposureLevel, AssetCriticality
 logger = structlog.get_logger()
 
 
+def to_uuid(val: Any) -> Optional[UUID]:
+    """Safely convert value to UUID or return None."""
+    if val is None:
+        return None
+    if isinstance(val, UUID):
+        return val
+    try:
+        return UUID(str(val))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 class AssetService:
     """
     Service for managing organizational assets.
@@ -46,20 +58,27 @@ class AssetService:
         logger.info("Created asset", name=asset.name, hostname=asset.hostname)
         return asset
     
-    async def get_by_id(self, id: UUID) -> Optional[Asset]:
+    async def get_by_id(self, id: Any) -> Optional[Asset]:
         """
         Get asset by ID.
         
         Args:
-            id: Asset UUID
+            id: Asset UUID or str
             
         Returns:
             Asset model or None
         """
+        uid = to_uuid(id)
+        if not uid:
+            return None
         result = await self.db.execute(
-            select(Asset).where(Asset.id == id)
+            select(Asset).where(Asset.id == uid)
         )
         return result.scalar_one_or_none()
+
+    async def get_asset(self, asset_id: Any) -> Optional[Asset]:
+        """Alias for get_by_id."""
+        return await self.get_by_id(asset_id)
     
     async def get_by_hostname(self, hostname: str) -> Optional[Asset]:
         """
@@ -91,18 +110,26 @@ class AssetService:
         )
         return result.scalar_one_or_none()
     
-    async def update_asset(self, asset: Asset, update_data: Dict[str, Any]) -> Asset:
+    async def update_asset(self, asset_or_id: Any, update_data: Any) -> Optional[Asset]:
         """
         Update an existing asset.
         
         Args:
-            asset: Asset model to update
-            update_data: Fields to update
+            asset_or_id: Asset model or ID
+            update_data: Fields to update (dict or schema)
             
         Returns:
-            Updated Asset model
+            Updated Asset model or None
         """
-        for key, value in update_data.items():
+        if isinstance(asset_or_id, Asset):
+            asset = asset_or_id
+        else:
+            asset = await self.get_asset(asset_or_id)
+            if not asset:
+                return None
+                
+        data_dict = update_data.model_dump(exclude_unset=True) if hasattr(update_data, "model_dump") else (update_data or {})
+        for key, value in data_dict.items():
             if hasattr(asset, key) and value is not None:
                 setattr(asset, key, value)
         asset.updated_at = datetime.utcnow()
@@ -110,21 +137,75 @@ class AssetService:
         logger.info("Updated asset", id=str(asset.id), name=asset.name)
         return asset
     
-    async def delete_asset(self, asset: Asset) -> bool:
+    async def delete_asset(self, asset_or_id: Any) -> bool:
         """
         Delete an asset (soft delete by setting is_active=False).
         
         Args:
-            asset: Asset to delete
+            asset_or_id: Asset model or ID
             
         Returns:
             True if successful
         """
+        if isinstance(asset_or_id, Asset):
+            asset = asset_or_id
+        else:
+            asset = await self.get_asset(asset_or_id)
+            if not asset:
+                return False
         asset.is_active = False
         asset.updated_at = datetime.utcnow()
         await self.db.flush()
         logger.info("Deactivated asset", id=str(asset.id))
         return True
+
+    async def get_asset_vulnerabilities(self, asset_id: Any) -> Optional[List[Dict[str, Any]]]:
+        """Get vulnerabilities associated with an asset."""
+        asset = await self.get_asset(asset_id)
+        if not asset:
+            return None
+        from app.models.risk import Risk
+        from app.models.cve import CVE
+        from sqlalchemy.orm import selectinload
+        result = await self.db.execute(
+            select(Risk).options(selectinload(Risk.cve)).where(Risk.asset_id == asset.id)
+        )
+        risks = result.scalars().all()
+        vulns = []
+        for r in risks:
+            if r.cve:
+                vulns.append({
+                    "cve_id": r.cve.cve_id,
+                    "description": r.cve.description,
+                    "cvss_score": r.cve.cvss_score,
+                    "severity": r.cve.severity,
+                    "cisa_kev": r.cve.cisa_kev,
+                    "has_exploit": r.cve.has_exploit,
+                    "bwvs_score": r.bwvs_score
+                })
+        return vulns
+
+    async def get_asset_risks(self, asset_id: Any) -> Optional[List[Dict[str, Any]]]:
+        """Get risks associated with an asset."""
+        asset = await self.get_asset(asset_id)
+        if not asset:
+            return None
+        from app.models.risk import Risk
+        result = await self.db.execute(
+            select(Risk).where(Risk.asset_id == asset.id)
+        )
+        risks = result.scalars().all()
+        return [
+            {
+                "id": str(r.id),
+                "title": r.title,
+                "description": r.description,
+                "bwvs_score": r.bwvs_score,
+                "status": r.status.value if hasattr(r.status, "value") else str(r.status),
+                "created_at": r.created_at.isoformat() if r.created_at else None
+            }
+            for r in risks
+        ]
     
     async def list_assets(
         self,
