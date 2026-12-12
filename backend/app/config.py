@@ -80,6 +80,16 @@ class Settings(BaseSettings):
         env="CORS_ORIGINS"
     )
     
+    # SOAR containment connectors (app/playbooks/connectors.py). Unset URL => that
+    # action runs in transparent dry-run mode (nothing is dispatched).
+    soar_webhook_url: Optional[str] = Field(default=None, env="SOAR_WEBHOOK_URL")      # notify / alerts
+    firewall_api_url: Optional[str] = Field(default=None, env="FIREWALL_API_URL")      # block_ip
+    edr_api_url: Optional[str] = Field(default=None, env="EDR_API_URL")                # isolate_host
+    soar_api_token: Optional[str] = Field(default=None, env="SOAR_API_TOKEN")          # Bearer token for all three
+    soar_request_timeout_seconds: float = Field(default=10.0, env="SOAR_REQUEST_TIMEOUT_SECONDS")
+    # Four-eyes rule: the user who started an execution may not approve its destructive steps.
+    playbook_require_distinct_approver: bool = Field(default=True, env="PLAYBOOK_REQUIRE_DISTINCT_APPROVER")
+
     # Rate Limiting (sliding 60s window, per client IP; Redis when reachable, else in-memory)
     rate_limit_enabled: bool = Field(default=True, env="RATE_LIMIT_ENABLED")
     rate_limit_per_minute: int = Field(default=100, env="RATE_LIMIT_PER_MINUTE")

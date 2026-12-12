@@ -1,32 +1,44 @@
 """
-Contexta Backend - Playbook Execution Engine
+Contexta Backend - Playbook Planning Engine (registry playbooks)
 
-Executes response playbooks against incidents, running each step
-in order and dispatching supported actions (block_ip, isolate_host,
-notify_team, log_action).
+Walks a file-based response playbook (``backend/playbooks/*.json``) against an
+incident. Non-destructive actions (notify_team, log_action) are recorded;
+destructive containment (block_ip, isolate_host, ...) is **never executed
+here** — it is validated and returned as ``approval_required`` with a preview.
+Real containment goes through ``PlaybookService.execute_playbook`` (approval
+workflow + ``app.playbooks.connectors``).
+
+Audit records go to the persistent ``LedgerService`` when the engine has a DB
+session (:meth:`PlaybookEngine.execute_async`); the synchronous :meth:`execute`
+(used by the DB-less attack simulator) falls back to the in-memory ledger.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import structlog
 
 from app.ledger.chain import get_ledger, LedgerEventTypes
+from app.playbooks.connectors import preview_action
 
 logger = structlog.get_logger()
 
 
 class PlaybookEngine:
     """
-    Executes a response playbook's steps against an incident context.
+    Plans a response playbook's steps against an incident context.
 
-    Supported automated actions:
-        block_ip      – simulates blocking an IP address
-        isolate_host  – simulates isolating a host from the network
-        notify_team   – simulates sending a notification to a team
+    Actions:
+        block_ip      – destructive: validated + previewed, requires approval
+        isolate_host  – destructive: validated + previewed, requires approval
+        notify_team   – records a notification request
         log_action    – logs an arbitrary action for audit purposes
     """
+
+    def __init__(self, db: Any = None):
+        """``db``: optional AsyncSession; enables persistent ledger writes in ``execute_async``."""
+        self.db = db
 
     # Maps action name → handler method name
     _ACTION_HANDLERS = {
@@ -41,6 +53,41 @@ class PlaybookEngine:
         playbook: Dict[str, Any],
         incident: Dict[str, Any],
     ) -> Dict[str, Any]:
+        """Synchronous run; ledger records go to the in-memory ledger (no DB session)."""
+        summary, events = self._plan(playbook, incident)
+        for event in events:
+            self._record_to_ledger(*event)
+        return summary
+
+    async def execute_async(
+        self,
+        playbook: Dict[str, Any],
+        incident: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Same as :meth:`execute`, recording to the persistent ``LedgerService`` when ``self.db`` is set."""
+        summary, events = self._plan(playbook, incident)
+        if self.db is None:
+            for event in events:
+                self._record_to_ledger(*event)
+            return summary
+        from app.services.ledger_service import LedgerService  # local: avoid import cycle
+
+        ledger = LedgerService(self.db)
+        for action_key, step_result, inc in events:
+            await ledger.append_block(
+                action_type=LedgerEventTypes.ACTION_TAKEN,
+                actor="playbook_engine",
+                resource_type="incident",
+                resource_id=str(inc.get("id", "unknown")),
+                data=self._ledger_data(action_key, step_result, inc),
+            )
+        return summary
+
+    def _plan(
+        self,
+        playbook: Dict[str, Any],
+        incident: Dict[str, Any],
+    ) -> Tuple[Dict[str, Any], List[Tuple[str, Dict[str, Any], Dict[str, Any]]]]:
         """
         Execute every step in *playbook* using the *incident* as context.
 
@@ -74,8 +121,10 @@ class PlaybookEngine:
 
         started_at = datetime.now(timezone.utc).isoformat()
         results: List[Dict[str, Any]] = []
+        events: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
         steps_executed = 0
         steps_skipped = 0
+        steps_awaiting_approval = 0
 
         steps = sorted(playbook.get("steps", []), key=lambda s: s.get("order", 0))
 
@@ -104,9 +153,14 @@ class PlaybookEngine:
 
             handler = getattr(self, handler_name)
             step_result = handler(step, incident)
-            self._record_to_ledger(action_key, step_result, incident)
+            events.append((action_key, step_result, incident))
             results.append(step_result)
-            steps_executed += 1
+            if step_result["status"] == "executed":
+                steps_executed += 1
+            elif step_result["status"] == "approval_required":
+                steps_awaiting_approval += 1
+            else:
+                steps_skipped += 1
 
         completed_at = datetime.now(timezone.utc).isoformat()
 
@@ -118,45 +172,55 @@ class PlaybookEngine:
             "steps_total": len(steps),
             "steps_executed": steps_executed,
             "steps_skipped": steps_skipped,
+            "steps_awaiting_approval": steps_awaiting_approval,
             "results": results,
         }
 
         logger.info(
-            "Playbook execution completed",
+            "Playbook plan completed",
             playbook=playbook_id,
             incident=incident_id,
             executed=steps_executed,
             skipped=steps_skipped,
+            awaiting_approval=steps_awaiting_approval,
         )
 
-        return summary
+        return summary, events
 
     # ------------------------------------------------------------------
     # Action handlers
     # ------------------------------------------------------------------
 
+    def _destructive(self, action: str, step: Dict[str, Any], targets: List[Any]) -> Dict[str, Any]:
+        """Validate + preview each target; never dispatch (needs human approval)."""
+        previews, invalid = [], []
+        for target in targets:
+            try:
+                previews.append(preview_action(action, target))
+            except ValueError as e:
+                invalid.append({"target": str(target), "error": str(e)})
+        if not previews:
+            reason = invalid[0]["error"] if invalid else f"no {action} targets on incident"
+            result = self._step_result(step, status="invalid_target", detail=f"Not dispatched: {reason}")
+        else:
+            result = self._step_result(
+                step,
+                status="approval_required",
+                detail=(f"Not dispatched: {action} on {', '.join(p['target'] for p in previews)} "
+                        "requires human approval (run via POST /api/playbooks/{id}/execute)"),
+            )
+        result.update({"action": action, "previews": previews, "invalid_targets": invalid})
+        return result
+
     def _action_block_ip(
         self, step: Dict[str, Any], incident: Dict[str, Any]
     ) -> Dict[str, Any]:
-        iocs = incident.get("iocs", {})
-        ips: List[str] = iocs.get("ips", [])
-        for ip in ips:
-            logger.info(f"Blocking IP {ip}")
-        return self._step_result(
-            step, status="executed", detail=f"Blocked {len(ips)} IP(s): {ips}"
-        )
+        return self._destructive("block_ip", step, list((incident.get("iocs") or {}).get("ips") or []))
 
     def _action_isolate_host(
         self, step: Dict[str, Any], incident: Dict[str, Any]
     ) -> Dict[str, Any]:
-        targets = incident.get("affected_assets", [])
-        for target in targets:
-            logger.info(f"Isolating host {target}")
-        return self._step_result(
-            step,
-            status="executed",
-            detail=f"Isolated {len(targets)} host(s): {targets}",
-        )
+        return self._destructive("isolate_host", step, list(incident.get("affected_assets") or []))
 
     def _action_notify_team(
         self, step: Dict[str, Any], incident: Dict[str, Any]
@@ -181,29 +245,34 @@ class PlaybookEngine:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _ledger_data(action_key: str, step_result: Dict[str, Any], incident: Dict[str, Any]) -> Dict[str, Any]:
+        action_labels = {
+            "block_ip": "IP_BLOCK_APPROVAL_REQUIRED",
+            "isolate_host": "HOST_ISOLATION_APPROVAL_REQUIRED",
+            "notify_team": "TEAM_NOTIFIED",
+            "log_action": "ACTION_LOGGED",
+        }
+        return {
+            "action": action_labels.get(action_key, action_key.upper()),
+            "status": step_result.get("status"),
+            "target": step_result.get("detail", ""),
+            "step": step_result.get("name"),
+            "incident_id": str(incident.get("id", "unknown")),
+            "timestamp": step_result.get("timestamp"),
+        }
+
+    @classmethod
     def _record_to_ledger(
+        cls,
         action_key: str,
         step_result: Dict[str, Any],
         incident: Dict[str, Any],
     ) -> None:
-        """Record an executed action to the audit ledger."""
-        action_labels = {
-            "block_ip": "IP_BLOCKED",
-            "isolate_host": "HOST_ISOLATED",
-            "notify_team": "TEAM_NOTIFIED",
-            "log_action": "ACTION_LOGGED",
-        }
+        """In-memory ledger fallback for the DB-less synchronous path."""
         try:
-            ledger = get_ledger()
-            ledger.add_block(
+            get_ledger().add_block(
                 event_type=LedgerEventTypes.ACTION_TAKEN,
-                data={
-                    "action": action_labels.get(action_key, action_key.upper()),
-                    "target": step_result.get("detail", ""),
-                    "step": step_result.get("name"),
-                    "incident_id": str(incident.get("id", "unknown")),
-                    "timestamp": step_result.get("timestamp"),
-                },
+                data=cls._ledger_data(action_key, step_result, incident),
                 actor="playbook_engine",
             )
         except Exception as exc:

@@ -17,6 +17,7 @@ class PlaybookStatus(str, enum.Enum):
     """Playbook execution status."""
     PENDING = "pending"
     RUNNING = "running"
+    PENDING_APPROVAL = "pending_approval"  # paused before a destructive step (human-in-the-loop)
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -71,10 +72,17 @@ class PlaybookExecution(DBBaseModel):
         step_results: Results of each step (JSON array)
         error_message: Error message if failed
         output: Final execution output (JSON)
+        requires_approval: Execution contains a destructive step that needed a human
+        approved_by: User id of the latest approver
+        approved_at: Time of the latest approval
+        rejection_reason: Why an approver rejected the pending step
+        pending_step_index: Index (into playbook.steps) of the step awaiting approval
+        dry_run_preview: Exactly what the pending step will do (action, target,
+            connector, rollback plan, required approver role)
     """
-    
+
     __tablename__ = "playbook_executions"
-    
+
     playbook_id = Column(UUID(as_uuid=True), ForeignKey("playbooks.id"), nullable=False, index=True)
     incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id"), nullable=True)
     status = Column(SQLEnum(PlaybookStatus), default=PlaybookStatus.PENDING, index=True)
@@ -84,6 +92,14 @@ class PlaybookExecution(DBBaseModel):
     step_results = Column(JSON, default=list)
     error_message = Column(Text)
     output = Column(JSON, default=dict)
+
+    # Human-in-the-loop approval
+    requires_approval = Column(Boolean, default=False, nullable=False)
+    approved_by = Column(String(100), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    rejection_reason = Column(Text, nullable=True)
+    pending_step_index = Column(Integer, nullable=True)
+    dry_run_preview = Column(JSON, nullable=True)
     
     # Relationships
     playbook = relationship("Playbook", back_populates="executions")
@@ -105,6 +121,14 @@ class PlaybookExecution(DBBaseModel):
         self.status = PlaybookStatus.FAILED
         self.completed_at = datetime.utcnow()
         self.error_message = error
+        self.pending_step_index = None
+
+    def await_approval(self, step_index: int, preview: dict) -> None:
+        """Pause before a destructive step until a human approves or rejects it."""
+        self.status = PlaybookStatus.PENDING_APPROVAL
+        self.requires_approval = True
+        self.pending_step_index = step_index
+        self.dry_run_preview = preview
     
     def __repr__(self) -> str:
         return f"<PlaybookExecution(playbook_id={self.playbook_id}, status={self.status})>"

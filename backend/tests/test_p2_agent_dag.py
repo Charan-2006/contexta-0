@@ -345,10 +345,10 @@ def test_injected_description_cannot_override_severity_or_containment(client, he
     assert consensus["actions_requiring_approval"]
 
 
-def test_dag_without_db_still_runs_in_order(client):
+async def test_dag_without_db_still_runs_in_order(client):
     """No toolkit: agents run from incident data alone, still sharing state."""
-    import asyncio
-    result = asyncio.run(get_orchestrator().full_analysis({"id": "x", "title": "t", "severity": "medium"}))
+    # Awaited directly: asyncio.run() here would close the shared test event loop.
+    result = await get_orchestrator().full_analysis({"id": "x", "title": "t", "severity": "medium"})
     assert [s["agents"] for s in result["dag"]["stages"]] == [["analyst"], ["intel", "forensics"], ["business", "response"]]
     assert result["tool_calls"] == []
     assert result["consensus_report"]["agents_reporting"] == 5

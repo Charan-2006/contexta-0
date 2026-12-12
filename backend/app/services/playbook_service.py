@@ -7,15 +7,67 @@ This module provides playbook management and execution capabilities.
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
-import asyncio
 
+from app.config import get_settings
+from app.models.asset import Asset, AssetCriticality
+from app.models.incident import Incident
 from app.models.playbook import Playbook, PlaybookExecution, PlaybookStatus
+from app.playbooks.connectors import (
+    DESTRUCTIVE_ACTIONS,
+    ConnectorError,
+    dispatch_action,
+    preview_action,
+)
 from app.services.ledger_service import LedgerService
 
 logger = structlog.get_logger()
+
+
+class PlaybookExecutionError(Exception):
+    """Base class for approval-workflow errors (mapped to HTTP codes by the route)."""
+
+
+class ExecutionNotFoundError(PlaybookExecutionError):
+    """404"""
+
+
+class ExecutionStateError(PlaybookExecutionError):
+    """409 — e.g. approving an execution that is not pending approval."""
+
+
+class ApprovalForbiddenError(PlaybookExecutionError):
+    """403 — approver lacks the required role, or four-eyes rule violated."""
+
+
+def _status_value(value: Any) -> Optional[str]:
+    return getattr(value, "value", value)
+
+
+def execution_to_dict(execution: PlaybookExecution) -> Dict[str, Any]:
+    """JSON-safe view of an execution, including the approval fields."""
+    return {
+        "id": str(execution.id),
+        "playbook_id": str(execution.playbook_id),
+        "playbook_name": execution.playbook.name if "playbook" in execution.__dict__ and execution.playbook else None,
+        "incident_id": str(execution.incident_id) if execution.incident_id else None,
+        "status": _status_value(execution.status),
+        "executed_by": str(execution.executed_by) if execution.executed_by else None,
+        "started_at": execution.started_at.isoformat() if execution.started_at else None,
+        "completed_at": execution.completed_at.isoformat() if execution.completed_at else None,
+        "step_results": execution.step_results or [],
+        "error_message": execution.error_message,
+        "output": execution.output or {},
+        "requires_approval": bool(execution.requires_approval),
+        "approved_by": execution.approved_by,
+        "approved_at": execution.approved_at.isoformat() if execution.approved_at else None,
+        "rejection_reason": execution.rejection_reason,
+        "pending_step_index": execution.pending_step_index,
+        "dry_run_preview": execution.dry_run_preview,
+        "created_at": execution.created_at.isoformat() if execution.created_at else None,
+    }
 
 
 def to_uuid(val: Any) -> Optional[UUID]:
@@ -129,16 +181,13 @@ class PlaybookService:
         parameters: Dict[str, Any] = None
     ) -> PlaybookExecution:
         """
-        Execute a playbook.
-        
-        Args:
-            playbook_id: Playbook to execute
-            incident_id: Related incident
-            executed_by: User executing
-            parameters: Execution parameters
-            
-        Returns:
-            PlaybookExecution record
+        Start a playbook execution.
+
+        Non-destructive steps run immediately. The first destructive step
+        (``DESTRUCTIVE_ACTIONS``) pauses the execution in ``PENDING_APPROVAL``
+        with an exact ``dry_run_preview``; it runs only after
+        :meth:`approve_execution`. A destructive step whose target is invalid or
+        missing fails the execution instead of being offered for approval.
         """
         playbook_uid = to_uuid(playbook_id)
         incident_uid = to_uuid(incident_id)
@@ -147,27 +196,28 @@ class PlaybookService:
         playbook = await self.get_by_id(playbook_uid)
         if not playbook:
             raise ValueError(f"Playbook {playbook_id} not found")
-        
+
         if not playbook.is_active:
             raise ValueError(f"Playbook {playbook.name} is not active")
-        
-        # Create execution record
+
         execution = PlaybookExecution(
             playbook_id=playbook_uid,
             incident_id=incident_uid,
             executed_by=executed_uid,
             status=PlaybookStatus.PENDING,
-            step_results=[]
+            step_results=[],
+            requires_approval=False,
+            output={
+                "parameters": dict(parameters or {}),
+                "requested_by": str(executed_by) if executed_by else None,
+                "approvals": [],
+            },
         )
         self.db.add(execution)
         await self.db.flush()
-        
-        # Start execution
         execution.start()
-        
-        # Log to ledger
-        ledger_service = LedgerService(self.db)
-        await ledger_service.record_action(
+
+        await LedgerService(self.db).append_block(
             action_type="playbook_executed",
             actor=str(executed_by) if executed_by else "system",
             resource_type="playbook",
@@ -175,153 +225,399 @@ class PlaybookService:
             data={
                 "playbook_name": playbook.name,
                 "incident_id": str(incident_id) if incident_id else None,
-                "execution_id": str(execution.id)
-            }
+                "execution_id": str(execution.id),
+            },
         )
-        
-        # Execute steps
-        step_results = []
-        try:
-            for step in playbook.steps:
-                step_start = datetime.utcnow()
-                step_result = await self._execute_step(step, parameters or {})
-                step_duration = (datetime.utcnow() - step_start).total_seconds()
-                
-                step_results.append({
-                    "step_order": step.get("order", 0),
-                    "step_name": step.get("name", "Unknown"),
-                    "status": step_result.get("status", "completed"),
-                    "output": step_result.get("output"),
-                    "error": step_result.get("error"),
-                    "duration_seconds": step_duration
-                })
-                
-                # Check if we should stop on failure
-                if step_result.get("status") == "failed":
-                    if step.get("on_failure", "stop") == "stop":
-                        break
-            
-            execution.step_results = step_results
-            execution.complete({
-                "steps_completed": len(step_results),
-                "total_steps": len(playbook.steps)
-            })
-            
-        except Exception as e:
-            logger.error("Playbook execution failed", error=str(e))
-            execution.step_results = step_results
-            execution.fail(str(e))
-        
+
+        context = await self._load_context(execution)
+        await self._run_steps(execution, playbook, context, start_index=0)
         await self.db.flush()
         return execution
-    
-    async def _execute_step(
+
+    # ── human-in-the-loop ───────────────────────────────────────────────────
+
+    async def approve_execution(
         self,
-        step: Dict[str, Any],
-        parameters: Dict[str, Any]
-    ) -> Dict[str, Any]:
+        execution_id: Any,
+        approver_id: Any,
+        approver_role: str,
+    ) -> PlaybookExecution:
         """
-        Execute a single playbook step.
-        
-        This is a simulation - in production, this would integrate with
-        actual security tools and systems.
-        
-        Args:
-            step: Step configuration
-            parameters: Execution parameters
-            
-        Returns:
-            Step execution result
+        Approve the destructive step an execution is paused on, then resume.
+
+        Raises:
+            ExecutionNotFoundError: unknown id
+            ExecutionStateError: not in PENDING_APPROVAL (incl. lost a race)
+            ApprovalForbiddenError: critical/Tier-0 target needs an admin, or the
+                approver started this execution (four-eyes rule)
         """
-        action = step.get("action", "")
-        step_params = step.get("parameters", {})
-        
-        # Merge with execution parameters
-        merged_params = {**step_params, **parameters}
-        
-        logger.info("Executing step", step=step.get("name"), action=action)
-        
-        # Simulate step execution based on action type
-        # In production, these would integrate with real systems
-        
+        execution = await self.get_execution(execution_id)
+        if not execution:
+            raise ExecutionNotFoundError("Execution not found")
+        if execution.status != PlaybookStatus.PENDING_APPROVAL or execution.pending_step_index is None:
+            raise ExecutionStateError(f"Execution is {_status_value(execution.status)}, not pending_approval")
+
+        role = str(getattr(approver_role, "value", approver_role) or "").lower()
+        preview = dict(execution.dry_run_preview or {})
+        context = await self._load_context(execution)
+        policy = self._approval_policy(preview.get("action"), context, preview.get("target_asset"))
+        if policy["required_role"] == "admin" and role != "admin":
+            raise ApprovalForbiddenError(f"Admin approval required: {policy['reason']}")
+        if (
+            get_settings().playbook_require_distinct_approver
+            and execution.executed_by is not None
+            and str(execution.executed_by) == str(approver_id)
+        ):
+            raise ApprovalForbiddenError("Four-eyes rule: the user who started this execution cannot approve it")
+
+        step_index = execution.pending_step_index
+        approved_at = datetime.utcnow()
+        if not await self._claim(execution, PlaybookStatus.PENDING_APPROVAL, PlaybookStatus.RUNNING, step_index):
+            raise ExecutionStateError("Execution was approved, rejected or cancelled by someone else")
+
+        execution.approved_by = str(approver_id)
+        execution.approved_at = approved_at
+        output = dict(execution.output or {})
+        output["approvals"] = list(output.get("approvals") or []) + [{
+            "step_index": step_index,
+            "action": preview.get("action"),
+            "target": preview.get("target"),
+            "approved_by": str(approver_id),
+            "approver_role": role,
+            "approved_at": approved_at.isoformat(),
+        }]
+        execution.output = output
+        self._replace_step_result(execution, step_index, status="approved", output={"approved_by": str(approver_id)})
+
+        await LedgerService(self.db).append_block(
+            action_type="playbook_approved",
+            actor=str(approver_id),
+            resource_type="playbook_execution",
+            resource_id=str(execution.id),
+            data={
+                "execution_id": str(execution.id),
+                "incident_id": str(execution.incident_id) if execution.incident_id else None,
+                "step_index": step_index,
+                "action": preview.get("action"),
+                "target": preview.get("target"),
+                "approver_role": role,
+                "required_role": policy["required_role"],
+            },
+        )
+        logger.info("Playbook step approved", execution_id=str(execution.id), step_index=step_index,
+                    action=preview.get("action"), approver=str(approver_id))
+
+        playbook = await self.get_by_id(execution.playbook_id)
+        await self._run_steps(execution, playbook, context, start_index=step_index,
+                              approved={step_index: preview})
+        await self.db.flush()
+        return execution
+
+    async def reject_execution(self, execution_id: Any, rejected_by: Any, reason: str) -> PlaybookExecution:
+        """Reject the pending destructive step; the execution is cancelled (nothing dispatched)."""
+        reason = " ".join(str(reason or "").split())
+        if not reason:
+            raise ValueError("A rejection reason is required")
+        execution = await self.get_execution(execution_id)
+        if not execution:
+            raise ExecutionNotFoundError("Execution not found")
+        if execution.status != PlaybookStatus.PENDING_APPROVAL:
+            raise ExecutionStateError(f"Execution is {_status_value(execution.status)}, not pending_approval")
+
+        step_index = execution.pending_step_index
+        preview = dict(execution.dry_run_preview or {})
+        if not await self._claim(execution, PlaybookStatus.PENDING_APPROVAL, PlaybookStatus.CANCELLED, step_index):
+            raise ExecutionStateError("Execution was approved, rejected or cancelled by someone else")
+
+        execution.rejection_reason = reason[:2000]
+        execution.completed_at = datetime.utcnow()
+        execution.error_message = f"Rejected by {rejected_by}: {reason[:500]}"
+        execution.pending_step_index = None
+        self._replace_step_result(execution, step_index, status="rejected",
+                                  error=f"Rejected by {rejected_by}: {reason[:300]}")
+
+        await LedgerService(self.db).append_block(
+            action_type="playbook_rejected",
+            actor=str(rejected_by),
+            resource_type="playbook_execution",
+            resource_id=str(execution.id),
+            data={
+                "execution_id": str(execution.id),
+                "incident_id": str(execution.incident_id) if execution.incident_id else None,
+                "step_index": step_index,
+                "action": preview.get("action"),
+                "target": preview.get("target"),
+                "reason": reason[:500],
+            },
+        )
+        logger.info("Playbook step rejected", execution_id=str(execution.id), step_index=step_index)
+        await self.db.flush()
+        return execution
+
+    async def _claim(self, execution: PlaybookExecution, expected: PlaybookStatus,
+                     new_status: PlaybookStatus, step_index: Optional[int]) -> bool:
+        """Atomically move expected -> new_status; False if another request got there first."""
+        result = await self.db.execute(
+            update(PlaybookExecution)
+            .where(
+                PlaybookExecution.id == execution.id,
+                PlaybookExecution.status == expected,
+                PlaybookExecution.pending_step_index == step_index,
+            )
+            .values(status=new_status)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            return False
+        execution.status = new_status
+        return True
+
+    # ── step runner ─────────────────────────────────────────────────────────
+
+    async def _run_steps(
+        self,
+        execution: PlaybookExecution,
+        playbook: Playbook,
+        context: Dict[str, Any],
+        start_index: int,
+        approved: Optional[Dict[int, Dict[str, Any]]] = None,
+    ) -> None:
+        """Run steps from ``start_index`` until done, failed, or paused for approval."""
+        approved = approved or {}
+        steps = list(playbook.steps or [])
+        params = dict((execution.output or {}).get("parameters") or {})
+
+        for index in range(start_index, len(steps)):
+            step = steps[index] if isinstance(steps[index], dict) else {}
+            action = str(step.get("action") or "").strip()
+            merged = {**(step.get("parameters") or {}), **params}
+            started = datetime.utcnow()
+
+            if action in DESTRUCTIVE_ACTIONS and index not in approved:
+                try:
+                    preview = self._build_preview(index, step, action, merged, context)
+                except ValueError as e:
+                    self._append_step_result(execution, index, step, "failed", started, error=str(e))
+                    await self._record_step_failure(execution, index, action, str(e))
+                    if step.get("on_failure", "stop") == "stop":
+                        execution.fail(f"Step {index + 1} ({action}) invalid: {e}")
+                        await self._record_finished(execution, playbook)
+                        return
+                    continue
+                execution.await_approval(index, preview)
+                self._append_step_result(execution, index, step, "awaiting_approval", started,
+                                         output={"dry_run_preview": preview})
+                await LedgerService(self.db).append_block(
+                    action_type="playbook_approval_requested",
+                    actor=(execution.output or {}).get("requested_by") or "system",
+                    resource_type="playbook_execution",
+                    resource_id=str(execution.id),
+                    data={
+                        "execution_id": str(execution.id),
+                        "incident_id": str(execution.incident_id) if execution.incident_id else None,
+                        "step_index": index,
+                        "action": action,
+                        "target": preview["target"],
+                        "required_role": preview["approval_policy"]["required_role"],
+                        "mode": preview["mode"],
+                    },
+                )
+                logger.info("Playbook paused for approval", execution_id=str(execution.id),
+                            step_index=index, action=action, target=preview["target"])
+                return
+
+            # What runs is exactly what was approved.
+            target = approved[index]["target"] if index in approved else self._resolve_target(action, merged, context)[0]
+            dispatch_context = {
+                "execution_id": str(execution.id),
+                "incident_id": str(execution.incident_id) if execution.incident_id else None,
+                "playbook_name": playbook.name,
+                "step_name": step.get("name"),
+                "requested_by": (execution.output or {}).get("requested_by"),
+                "approved_by": execution.approved_by if index in approved else None,
+                "asset_id": ((approved.get(index) or {}).get("target_asset") or {}).get("id"),
+                "severity": context.get("severity"),
+                "message": merged.get("message") or merged.get("template"),
+                "channels": merged.get("channels"),
+                "recipients": merged.get("recipients"),
+                "idempotency_key": f"{execution.id}:{index}",
+            }
+            try:
+                outcome = await dispatch_action(action, target, dispatch_context)
+                status = "completed" if outcome.get("dispatched") else "dry_run"
+                self._append_step_result(execution, index, step, status, started, output=outcome)
+                if action in DESTRUCTIVE_ACTIONS:
+                    await LedgerService(self.db).append_block(
+                        action_type="playbook_action_executed",
+                        actor=execution.approved_by or "system",
+                        resource_type="playbook_execution",
+                        resource_id=str(execution.id),
+                        data={
+                            "execution_id": str(execution.id),
+                            "step_index": index,
+                            "action": action,
+                            "target": outcome.get("target"),
+                            "mode": outcome.get("mode"),
+                            "dispatched": outcome.get("dispatched"),
+                            "status_code": outcome.get("status_code"),
+                        },
+                    )
+            except (ConnectorError, ValueError) as e:
+                self._append_step_result(execution, index, step, "failed", started, error=str(e))
+                await self._record_step_failure(execution, index, action, str(e))
+                if step.get("on_failure", "stop") == "stop":
+                    execution.fail(f"Step {index + 1} ({action}) failed: {e}")
+                    await self._record_finished(execution, playbook)
+                    return
+
+        results = execution.step_results or []
+        output = dict(execution.output or {})
+        output["summary"] = {
+            "total_steps": len(steps),
+            "steps_completed": sum(1 for r in results if r.get("status") == "completed"),
+            "steps_dry_run": sum(1 for r in results if r.get("status") == "dry_run"),
+            "steps_failed": sum(1 for r in results if r.get("status") == "failed"),
+        }
+        execution.pending_step_index = None
+        execution.complete(output)
+        await self._record_finished(execution, playbook)
+
+    def _build_preview(self, index: int, step: Dict[str, Any], action: str,
+                       params: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
+        """Exact, validated description of what the destructive step will do. Raises ValueError."""
+        raw_target, asset = self._resolve_target(action, params, context)
+        if raw_target in (None, ""):
+            raise ValueError(f"{action} has no target: set it in the step/execution parameters or on the incident")
+        preview = preview_action(action, raw_target)
+        preview.update({
+            "step_index": index,
+            "step_name": step.get("name"),
+            "target_asset": asset,
+            "approval_policy": self._approval_policy(action, context, asset),
+            "incident_id": context.get("incident_id"),
+            "created_at": datetime.utcnow().isoformat(),
+        })
+        return preview
+
+    @staticmethod
+    def _resolve_target(action: str, params: Dict[str, Any], context: Dict[str, Any]):
+        """(target, asset) for an action from explicit params, falling back to incident data."""
+        def first(*keys):
+            for key in keys:
+                value = params.get(key)
+                if isinstance(value, (list, tuple)):
+                    value = value[0] if value else None
+                if value not in (None, ""):
+                    return value
+            return None
+
+        iocs = context.get("iocs") or {}
+        if action == "block_ip":
+            return first("ip", "target_ip", "ips", "target") or next(iter(iocs.get("ips") or []), None), None
         if action == "isolate_host":
-            # Simulate host isolation
-            await asyncio.sleep(0.5)
-            return {
-                "status": "completed",
-                "output": {
-                    "isolated": True,
-                    "host": merged_params.get("host", "unknown"),
-                    "method": "network_acl"
-                }
-            }
-        
-        elif action == "block_ip":
-            await asyncio.sleep(0.3)
-            return {
-                "status": "completed",
-                "output": {
-                    "blocked": True,
-                    "ip": merged_params.get("ip", "unknown"),
-                    "firewall_rule_id": "FW-12345"
-                }
-            }
-        
-        elif action == "disable_user":
-            await asyncio.sleep(0.2)
-            return {
-                "status": "completed",
-                "output": {
-                    "disabled": True,
-                    "user": merged_params.get("user", "unknown")
-                }
-            }
-        
-        elif action == "collect_forensics":
-            await asyncio.sleep(1.0)
-            return {
-                "status": "completed",
-                "output": {
-                    "collected": True,
-                    "artifacts": ["memory_dump", "disk_image", "logs"],
-                    "storage_location": "/forensics/case_001/"
-                }
-            }
-        
-        elif action == "notify":
-            await asyncio.sleep(0.1)
-            return {
-                "status": "completed",
-                "output": {
-                    "notified": True,
-                    "channels": merged_params.get("channels", ["email"]),
-                    "recipients": merged_params.get("recipients", [])
-                }
-            }
-        
-        elif action == "scan_vulnerability":
-            await asyncio.sleep(2.0)
-            return {
-                "status": "completed",
-                "output": {
-                    "scanned": True,
-                    "vulnerabilities_found": 0,
-                    "scan_id": "SCAN-67890"
-                }
-            }
-        
-        else:
-            # Generic action simulation
-            await asyncio.sleep(0.5)
-            return {
-                "status": "completed",
-                "output": {
-                    "action": action,
-                    "result": "simulated",
-                    "parameters": merged_params
-                }
-            }
-    
+            explicit = first("host", "hostname", "asset_id", "target")
+            assets = context.get("assets") or []
+            if explicit is not None:
+                asset = next((a for a in assets if str(explicit) in (a["id"], a.get("hostname"), a.get("ip_address"))), None)
+                return explicit, asset
+            asset = assets[0] if assets else None
+            return (asset.get("hostname") or asset.get("ip_address") or asset["id"]) if asset else None, asset
+        if action in ("disable_user", "revoke_sessions"):
+            return first("user", "username", "account", "target") or next(iter(iocs.get("usernames") or []), None), None
+        if action == "quarantine_file":
+            return first("file_hash", "hash", "path", "target") or next(iter(iocs.get("hashes") or []), None), None
+        if action == "notify":
+            return first("channels", "target"), None
+        return first("target"), None
+
+    @staticmethod
+    def _approval_policy(action: Optional[str], context: Dict[str, Any], asset: Optional[Dict[str, Any]]) -> Dict[str, str]:
+        """Admins must approve containment touching Tier-0 assets or critical incidents."""
+        tier0 = [a for a in ([asset] if asset else []) + list(context.get("assets") or []) if a and a.get("tier0")]
+        if tier0:
+            return {"required_role": "admin",
+                    "reason": f"Tier-0/critical asset {tier0[0].get('name') or tier0[0]['id']} is affected"}
+        if context.get("severity") == "critical":
+            return {"required_role": "admin", "reason": "Incident severity is critical"}
+        return {"required_role": "analyst", "reason": "Standard destructive action"}
+
+    async def _load_context(self, execution: PlaybookExecution) -> Dict[str, Any]:
+        """Incident IOCs/severity and affected assets (with Tier-0 flag) for target resolution."""
+        context: Dict[str, Any] = {"incident_id": str(execution.incident_id) if execution.incident_id else None,
+                                   "iocs": {}, "assets": [], "severity": None}
+        if not execution.incident_id:
+            return context
+        incident = await self.db.get(Incident, execution.incident_id)
+        if not incident:
+            return context
+        context["iocs"] = incident.iocs or {}
+        context["severity"] = _status_value(incident.severity)
+        asset_ids = [to_uuid(a) for a in incident.affected_assets or []]
+        asset_ids = [a for a in asset_ids if a]
+        if asset_ids:
+            rows = (await self.db.execute(select(Asset).where(Asset.id.in_(asset_ids)))).scalars().all()
+            by_id = {r.id: r for r in rows}
+            for aid in asset_ids:
+                a = by_id.get(aid)
+                if a is None:
+                    continue
+                twin_crit = ((a.asset_metadata or {}).get("twin") or {}).get("criticality") if isinstance(a.asset_metadata, dict) else None
+                context["assets"].append({
+                    "id": str(a.id),
+                    "name": a.name,
+                    "hostname": a.hostname,
+                    "ip_address": a.ip_address,
+                    "criticality": _status_value(a.criticality),
+                    "tier0": a.criticality == AssetCriticality.PAYMENT_PAYROLL or twin_crit == "critical",
+                })
+        return context
+
+    # ── step-result / ledger helpers ────────────────────────────────────────
+
+    @staticmethod
+    def _append_step_result(execution, index, step, status, started, output=None, error=None) -> None:
+        results = [r for r in (execution.step_results or []) if r.get("step_index") != index]
+        results.append({
+            "step_index": index,
+            "step_order": step.get("order", index + 1),
+            "step_name": step.get("name", f"Step {index + 1}"),
+            "action": step.get("action"),
+            "status": status,
+            "output": output,
+            "error": error,
+            "duration_seconds": round((datetime.utcnow() - started).total_seconds(), 6),
+        })
+        execution.step_results = sorted(results, key=lambda r: r["step_index"])  # reassign: JSON column
+
+    @staticmethod
+    def _replace_step_result(execution, index, status, output=None, error=None) -> None:
+        results = []
+        for r in execution.step_results or []:
+            if r.get("step_index") == index:
+                r = {**r, "status": status, "error": error or r.get("error"),
+                     "output": {**(r.get("output") or {}), **(output or {})}}
+            results.append(r)
+        execution.step_results = results
+
+    async def _record_step_failure(self, execution, index, action, error) -> None:
+        await LedgerService(self.db).append_block(
+            action_type="playbook_step_failed",
+            actor="system",
+            resource_type="playbook_execution",
+            resource_id=str(execution.id),
+            data={"execution_id": str(execution.id), "step_index": index, "action": action, "error": error[:300]},
+        )
+
+    async def _record_finished(self, execution, playbook) -> None:
+        await LedgerService(self.db).append_block(
+            action_type="playbook_completed" if execution.status == PlaybookStatus.COMPLETED else "playbook_failed",
+            actor="system",
+            resource_type="playbook_execution",
+            resource_id=str(execution.id),
+            data={"execution_id": str(execution.id), "playbook_name": playbook.name if playbook else None,
+                  "status": _status_value(execution.status), "error": execution.error_message},
+        )
+
     async def get_execution(self, execution_id: Any) -> Optional[PlaybookExecution]:
         """Get playbook execution by ID."""
         uid = to_uuid(execution_id)
@@ -352,10 +648,11 @@ class PlaybookService:
         if not execution:
             return None
 
-        if execution.status not in (PlaybookStatus.PENDING, PlaybookStatus.RUNNING):
+        if execution.status not in (PlaybookStatus.PENDING, PlaybookStatus.RUNNING, PlaybookStatus.PENDING_APPROVAL):
             return None
 
         execution.status = PlaybookStatus.CANCELLED
+        execution.pending_step_index = None
         execution.completed_at = datetime.utcnow()
         execution.error_message = (
             f"Cancelled by {cancelled_by}" if cancelled_by else "Cancelled"
@@ -400,12 +697,17 @@ class PlaybookService:
         playbook_id: UUID = None,
         incident_id: UUID = None,
         page: int = 1,
-        page_size: int = 20
+        page_size: int = 20,
+        status: Optional[PlaybookStatus] = None,
     ) -> tuple[List[PlaybookExecution], int]:
-        """List playbook executions with filters."""
+        """List playbook executions (newest first) with optional filters."""
         query = select(PlaybookExecution)
         count_query = select(func.count(PlaybookExecution.id))
-        
+
+        if status is not None:
+            query = query.where(PlaybookExecution.status == status)
+            count_query = count_query.where(PlaybookExecution.status == status)
+
         if playbook_id:
             query = query.where(PlaybookExecution.playbook_id == playbook_id)
             count_query = count_query.where(PlaybookExecution.playbook_id == playbook_id)

@@ -75,13 +75,19 @@ class PlaybookExecutionRequest(BaseModel):
 
 
 class StepResult(BaseModel):
-    """Schema for step execution result."""
+    """Schema for step execution result.
+
+    ``status``: completed (dispatched live) | dry_run (no connector configured)
+    | awaiting_approval | approved | rejected | failed.
+    """
     step_order: int
     step_name: str
     status: str
     output: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
     duration_seconds: float
+    step_index: Optional[int] = None
+    action: Optional[str] = None
 
 
 class PlaybookExecutionResponse(BaseModel):
@@ -97,6 +103,13 @@ class PlaybookExecutionResponse(BaseModel):
     error_message: Optional[str]
     output: Dict[str, Any]
     created_at: datetime
-    
+    # Human-in-the-loop approval
+    requires_approval: bool = False
+    approved_by: Optional[str] = None
+    approved_at: Optional[datetime] = None
+    rejection_reason: Optional[str] = None
+    pending_step_index: Optional[int] = None
+    dry_run_preview: Optional[Dict[str, Any]] = None
+
     class Config:
         from_attributes = True

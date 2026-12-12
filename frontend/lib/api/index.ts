@@ -281,24 +281,70 @@ export interface Playbook {
   updated_at: string;
 }
 
+/** What a paused destructive step will do if approved (backend dry_run_preview). */
+export interface PlaybookDryRunPreview {
+  action: string;
+  target: string;
+  step_index: number;
+  step_name?: string | null;
+  connector?: string | null;
+  endpoint?: string | null;
+  mode: "live" | "dry_run";
+  will_dispatch: boolean;
+  rollback_plan: string;
+  destructive: boolean;
+  target_asset?: { id: string; name?: string; hostname?: string | null; criticality?: string; tier0?: boolean } | null;
+  approval_policy: { required_role: "admin" | "analyst"; reason: string };
+  incident_id?: string | null;
+  created_at?: string;
+}
+
+export type PlaybookExecutionStatus =
+  | "pending"
+  | "running"
+  | "pending_approval"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
 export interface PlaybookExecution {
   id: string;
   playbook_id: string;
+  playbook_name?: string | null;
   incident_id?: string | null;
-  status: string;
+  status: PlaybookExecutionStatus | string;
   executed_by?: string | null;
   started_at?: string | null;
   completed_at?: string | null;
   step_results: Array<{
+    step_index?: number;
     step_order: number;
     step_name: string;
+    action?: string | null;
+    /** completed (dispatched live) | dry_run | awaiting_approval | approved | rejected | failed */
     status: string;
     output?: Record<string, unknown> | null;
     error?: string | null;
     duration_seconds: number;
   }>;
   output: Record<string, unknown>;
+  error_message?: string | null;
   created_at: string;
+  // Human-in-the-loop approval
+  requires_approval?: boolean;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  rejection_reason?: string | null;
+  pending_step_index?: number | null;
+  dry_run_preview?: PlaybookDryRunPreview | null;
+}
+
+export interface PlaybookExecutionList {
+  items: PlaybookExecution[];
+  total: number;
+  page: number;
+  page_size: number;
+  status: string | null;
 }
 
 export interface AttackPath {
@@ -725,6 +771,31 @@ export const playbooksApi = {
 
   getExecutions: async (id: string): Promise<PlaybookExecution[]> => {
     return apiClient.get<PlaybookExecution[]>(`/playbooks/${id}/executions`);
+  },
+
+  /** All executions (newest first); pass "pending_approval" for the approval queue. */
+  listExecutions: async (
+    status?: PlaybookExecutionStatus | string,
+    pageSize = 50
+  ): Promise<PlaybookExecutionList> => {
+    const query = new URLSearchParams({ page_size: String(pageSize) });
+    if (status) query.set("status", status);
+    return apiClient.get<PlaybookExecutionList>(`/playbooks/executions?${query.toString()}`);
+  },
+
+  /** Approve the paused destructive step and resume. 403 = admin required / four-eyes rule. */
+  approveExecution: async (executionId: string): Promise<PlaybookExecution> => {
+    return apiClient.post<PlaybookExecution>(
+      `/playbooks/executions/${encodeURIComponent(executionId)}/approve`
+    );
+  },
+
+  /** Reject the paused step (execution is cancelled; nothing is dispatched). */
+  rejectExecution: async (executionId: string, reason: string): Promise<PlaybookExecution> => {
+    return apiClient.post<PlaybookExecution>(
+      `/playbooks/executions/${encodeURIComponent(executionId)}/reject`,
+      { reason }
+    );
   },
 };
 

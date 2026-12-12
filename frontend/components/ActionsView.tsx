@@ -9,7 +9,8 @@ import {
   RefreshCw,
   CheckCircle2,
 } from "lucide-react";
-import { playbooksApi, type Playbook } from "@/lib/api";
+import { playbooksApi, type Playbook, type PlaybookExecution } from "@/lib/api";
+import PlaybookApprovalQueue from "@/components/common/PlaybookApprovalQueue";
 
 const C = {
   surface: "#0B1224",
@@ -45,7 +46,9 @@ export default function ActionsView() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [executingId, setExecutingId] = useState<string | null>(null);
-  const [lastExecutedId, setLastExecutedId] = useState<string | null>(null);
+  // Last execution per playbook, as returned by the backend (real status, not assumed success).
+  const [lastExecution, setLastExecution] = useState<Record<string, PlaybookExecution>>({});
+  const [queueKey, setQueueKey] = useState(0);
 
   const fetchPlaybooks = async (isRefresh = false) => {
     try {
@@ -82,13 +85,11 @@ export default function ActionsView() {
   const handleExecute = async (action: DisplayAction) => {
     setExecutingId(action.id);
     try {
-      await playbooksApi.execute(action.id, {
+      const execution = await playbooksApi.execute(action.id, {
         parameters: { action_name: action.label, source: "ActionsView" },
       });
-      setLastExecutedId(action.id);
-      setTimeout(() => {
-        setLastExecutedId((prev) => (prev === action.id ? null : prev));
-      }, 5000);
+      setLastExecution((prev) => ({ ...prev, [action.id]: execution }));
+      setQueueKey((k) => k + 1); // a destructive step may now be waiting in the queue
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Playbook execution failed";
       alert(msg);
@@ -147,6 +148,12 @@ export default function ActionsView() {
         </div>
       )}
 
+      {/* Human-in-the-loop approval queue */}
+      <PlaybookApprovalQueue
+        refreshKey={queueKey}
+        onChange={(ex) => setLastExecution((prev) => ({ ...prev, [ex.playbook_id]: ex }))}
+      />
+
       {/* Actions Table */}
       <div
         style={{
@@ -187,7 +194,19 @@ export default function ActionsView() {
               <tbody className="divide-y" style={{ borderColor: "rgba(99,102,241,0.15)" }}>
                 {actions.map((action) => {
                   const isExecuting = executingId === action.id;
-                  const isSuccess = lastExecutedId === action.id;
+                  const last = lastExecution[action.id];
+                  const lastColor =
+                    last?.status === "completed" ? "text-emerald-400"
+                    : last?.status === "pending_approval" ? "text-amber-400"
+                    : "text-red-400";
+                  const lastLabel =
+                    last?.status === "pending_approval"
+                      ? `AWAITING APPROVAL: ${last.dry_run_preview?.action} → ${last.dry_run_preview?.target}`
+                      : last?.status === "failed"
+                      ? `FAILED: ${last.error_message || "step failed"}`
+                      : last?.status === "completed"
+                      ? "COMPLETED"
+                      : last?.status?.toUpperCase();
 
                   return (
                     <tr
@@ -230,12 +249,13 @@ export default function ActionsView() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right font-mono">
-                        {isSuccess ? (
-                          <span className="text-xs font-semibold text-emerald-400 inline-flex items-center space-x-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>EXECUTED ✓</span>
+                        {last && (
+                          <span className={`text-[10px] font-semibold ${lastColor} inline-flex items-center space-x-1 mr-2 max-w-[340px] truncate align-middle`} title={lastLabel}>
+                            {last.status === "completed" && <CheckCircle2 className="w-3.5 h-3.5" />}
+                            <span>{lastLabel}</span>
                           </span>
-                        ) : (
+                        )}
+                        {(
                           <button
                             onClick={() => handleExecute(action)}
                             disabled={isExecuting}
@@ -253,6 +273,11 @@ export default function ActionsView() {
                             )}
                             <span>{isExecuting ? "EXECUTING..." : "DISPATCH"}</span>
                           </button>
+                        )}
+                        {last?.status === "failed" && last.step_results?.length > 0 && (
+                          <div className="text-[10px] text-red-300 mt-1 text-right">
+                            {last.step_results.filter((s) => s.status === "failed").map((s) => s.error).join("; ")}
+                          </div>
                         )}
                       </td>
                     </tr>
