@@ -25,10 +25,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
+      - name: Verify Alembic migrations on temporary SQLite DB
+        run: |
+          cd backend
+          TMP_DB=$(mktemp -t contexta_ci_XXXXXX.db)
+          DATABASE_URL="sqlite+aiosqlite:///$TMP_DB" \
+          DATABASE_SYNC_URL="sqlite:///$TMP_DB" \
+          python -m alembic upgrade head
+          rm -f "$TMP_DB"
+
       - name: Run Pytest test suite
         run: |
           cd backend
-          pytest tests/ -q
+          python -m pytest tests/ -q
 
       - name: Run Backend Smoke Test
         run: |
@@ -57,6 +66,11 @@ jobs:
         run: |
           cd frontend
           npx tsc --noEmit
+
+      - name: ESLint check
+        run: |
+          cd frontend
+          npm run lint
 
       - name: Build Next.js application
         run: |

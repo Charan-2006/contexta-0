@@ -5,7 +5,7 @@ The main FastAPI application entry point.
 """
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import structlog
@@ -14,6 +14,7 @@ import time
 from app.config import get_settings
 from app.database import init_db
 from app.api import api_router
+from app.middleware.observability import ObservabilityMiddleware, render_prometheus_metrics
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.utils.logging import setup_logging
 from app.workers.scheduler import setup_scheduler, shutdown_scheduler
@@ -159,8 +160,11 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-    expose_headers=["Retry-After", "X-Process-Time", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
+    expose_headers=["Retry-After", "X-Process-Time", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-Request-ID"],
 )
+
+# Outermost middleware: request correlation, security headers, and route metrics
+app.add_middleware(ObservabilityMiddleware)
 
 
 # Request timing middleware
@@ -197,7 +201,20 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(api_router, prefix="/api")
 
 
-# Health check endpoints
+# Health check & observability endpoints
+@app.get(
+    "/metrics",
+    include_in_schema=settings.docs_enabled,
+    tags=["Observability"],
+)
+async def prometheus_metrics():
+    """Expose Prometheus text-format metrics for HTTP traffic and ML predictions."""
+    return Response(
+        content=render_prometheus_metrics(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
 @app.get("/health", tags=["Health"])
 async def health_check():
     """
