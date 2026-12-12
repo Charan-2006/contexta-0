@@ -1,71 +1,139 @@
 """
-Contexta Backend - Response Coordination Agent
+Contexta Backend - Response Coordination Agent (DAG stage 3b, final)
 
-This agent plans and coordinates incident response actions.
+Reads all four upstream agents from ``shared_state`` and turns their evidence
+into prioritised, targeted containment actions. Destructive steps (isolate,
+block, disable, reset, reimage) are always ``requires_approval: True`` — set by
+``sanitize_agent_output``, which model output cannot override.
 """
 
 from typing import Dict, Any, List
 import structlog
 
-from app.agents.base import BaseAgent
+from app.agents.base import BaseAgent, Evidence
+from app.agents.security import max_severity, SEVERITY_RANK
 
 logger = structlog.get_logger()
+
+UPSTREAM = ("analyst", "intel", "forensics", "business")
+ACCOUNT_ABUSE_CATEGORIES = {"brute_force", "login_failure", "privilege_escalation"}
 
 
 class ResponseAgent(BaseAgent):
     """
     Response Coordination Agent.
-    
-    Responsibilities:
-    - Response action planning
-    - Resource coordination
-    - Playbook recommendations
-    - Communication coordination
-    - Recovery planning
+
+    Tools: none (consumes the four upstream outputs). Every generated action
+    cites the upstream agent whose evidence justified it.
     """
-    
+
+    reads_upstream = UPSTREAM
+
     def __init__(self):
-        super().__init__(
-            name="Response Coordinator",
-            agent_type="response"
-        )
-    
-    async def analyze(
-        self,
-        incident_data: Dict[str, Any],
-        context: Dict[str, Any] = None
-    ) -> Dict[str, Any]:
-        """
-        Plan response actions for an incident.
-        
-        Args:
-            incident_data: Incident details
-            context: Additional context including:
-                - available resources
-                - existing playbooks
-                - affected systems status
-                
-        Returns:
-            Response plan with:
-                - immediate_actions
-                - containment_steps
-                - eradication_plan
-                - recovery_steps
-                - playbook_recommendations
-        """
-        logger.info(
-            "Response agent starting analysis",
-            incident_id=incident_data.get("id")
-        )
-        
-        # Call Gemini for AI-powered analysis
-        analysis = await self._call_gemini(incident_data, context)
-        
-        # Add structured response plan
-        enriched = self._create_response_plan(analysis, incident_data, context)
-        
-        return self._format_result(enriched)
-    
+        super().__init__(name="Response Coordinator", agent_type="response")
+
+    async def _gather_evidence(self, incident_data, state, toolkit, evidence: Evidence) -> None:
+        self._collect_upstream_facts(state, evidence)
+
+    def _collect_upstream_facts(self, state, evidence: Evidence) -> None:
+        upstream = state.get("upstream") or {}
+        primary = state.get("primary_asset_id")
+        asset = next((a for a in state.get("assets") or [] if a.get("id") == primary), None)
+        sequence = state.get("attack_sequence") or state.get("timeline") or []
+        intel = state.get("threat_intel") or {}
+        radius = state.get("blast_radius") or {}
+        evidence.facts = {
+            "upstream_received": [a for a in UPSTREAM if a in upstream],
+            "upstream_severities": {a: upstream[a].get("severity") for a in UPSTREAM if a in upstream},
+            "primary_asset": {"id": asset["id"], "name": asset["name"]} if asset else ({"id": primary} if primary else None),
+            "attacker_ips": list(((state.get("iocs") or {}).get("ips") or []))[:5],
+            "abused_accounts": sorted({
+                e["username"] for e in sequence
+                if e.get("username") and e.get("category") in ACCOUNT_ABUSE_CATEGORIES
+            })[:5],
+            "exploited_cves": [c["cve_id"] for c in intel.get("cves") or [] if c.get("cisa_kev") or c.get("has_exploit")],
+            "critical_assets_at_risk": list(radius.get("critical_assets_at_risk") or [])[:5],
+            "exfiltration_observed": any(e.get("category") == "data_exfiltration" for e in sequence),
+        }
+
+    def _ground(self, analysis, incident_data, state, evidence):
+        if not evidence.facts:
+            self._collect_upstream_facts(state, evidence)
+        facts = evidence.facts
+        upstream = state.get("upstream") or {}
+        severity = max_severity(
+            incident_data.get("severity"), state.get("evidence_severity"),
+            *facts.get("upstream_severities", {}).values(),
+        ) or "medium"
+        high = SEVERITY_RANK[severity] >= SEVERITY_RANK["high"]
+
+        actions: List[Dict[str, Any]] = []
+        asset = facts.get("primary_asset")
+        asset_label = (asset or {}).get("name") or (asset or {}).get("id")
+        if asset_label:
+            actions.append({
+                "action": f"Preserve volatile evidence (memory, logs) on {asset_label} before any change",
+                "action_type": "preserve_evidence", "target": asset_label, "owner": "Forensics",
+                "evidence_refs": ["agent:forensics", "agent:analyst"],
+            })
+            if high or facts.get("exfiltration_observed"):
+                actions.append({
+                    "action": f"Isolate host {asset_label} from the network",
+                    "action_type": "isolate_host", "target": asset_label, "owner": "SOC Tier 2",
+                    "evidence_refs": ["agent:analyst", "agent:business"],
+                })
+        for ip in facts.get("attacker_ips") or []:
+            actions.append({
+                "action": f"Block source IP {ip} at the perimeter firewall",
+                "action_type": "block_ip", "target": ip, "owner": "Network Engineering",
+                "evidence_refs": ["agent:analyst", "agent:forensics"],
+            })
+        for user in facts.get("abused_accounts") or []:
+            actions.append({
+                "action": f"Disable account {user} and revoke its sessions",
+                "action_type": "disable_user", "target": user, "owner": "Identity Team",
+                "evidence_refs": ["agent:forensics"],
+            })
+        for cve in facts.get("exploited_cves") or []:
+            actions.append({
+                "action": f"Apply patch or virtual patch for {cve}",
+                "action_type": "patch_vulnerability", "target": cve, "owner": "Vulnerability Management",
+                "evidence_refs": ["agent:intel"],
+            })
+        for node in facts.get("critical_assets_at_risk") or []:
+            actions.append({
+                "action": f"Raise monitoring on critical downstream asset {node}",
+                "action_type": "monitor", "target": str(node), "owner": "SOC Tier 1",
+                "evidence_refs": ["agent:business"],
+            })
+
+        model_actions = analysis.get("immediate_actions") if isinstance(analysis.get("immediate_actions"), list) else []
+        analysis["immediate_actions"] = actions + model_actions
+        analysis["upstream_inputs"] = {
+            name: {"summary": upstream[name].get("summary"), "severity": upstream[name].get("severity")}
+            for name in UPSTREAM if name in upstream
+        }
+        analysis["severity"] = max_severity(analysis.get("severity"), severity)
+        analysis["response_priority"] = max_severity(analysis.get("response_priority"), severity)
+        if actions:
+            analysis["recommendations"] = [a["action"] for a in actions[:5]] + [
+                r for r in analysis.get("recommendations") or [] if r not in {a["action"] for a in actions}
+            ]
+        if facts.get("upstream_received"):
+            analysis["summary"] = (
+                f"Response plan built from {len(facts['upstream_received'])} upstream agent(s) "
+                f"({', '.join(facts['upstream_received'])}): {len(actions)} evidence-driven action(s), "
+                f"priority {severity.upper()}."
+            )
+        return analysis
+
+    def _enrich(self, analysis, incident_data, state):
+        return self._create_response_plan(analysis, incident_data, state)
+
+    def _state_updates(self, analysis, incident_data, state, evidence):
+        actions = analysis.get("immediate_actions") or []
+        return {"approval_required_actions": [a for a in actions if a.get("requires_approval")]}
+
     def _create_response_plan(
         self,
         analysis: Dict[str, Any],

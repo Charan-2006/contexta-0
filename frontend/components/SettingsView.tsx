@@ -6,12 +6,12 @@ import {
   Bell,
   Lock,
   User,
-  Shield,
-  Palette,
-  Database,
   CheckCircle2,
+  AlertCircle,
+  Loader2,
 } from "lucide-react";
 import { useTheme } from "@/contexts/ThemeContext";
+import { settingsApi } from "@/lib/api";
 
 const C = {
   surface: "#0B1224",
@@ -30,82 +30,138 @@ const C = {
   red: "#EF4444",
 };
 
+interface SettingsState {
+  fullName: string;
+  email: string;
+  department: string;
+  role: string;
+  emailAlerts: boolean;
+  criticalAlerts: boolean;
+  weeklyReports: boolean;
+  alertThreshold: string;
+  notificationFrequency: string;
+  twoFactorAuth: boolean;
+  sessionTimeout: string;
+  passwordExpiry: string;
+  loginNotifications: boolean;
+  theme: string;
+  language: string;
+  dateFormat: string;
+  timezone: string;
+  dataRetention: string;
+  autoBackup: boolean;
+  logLevel: string;
+}
+
+const INITIAL_SETTINGS: SettingsState = {
+  fullName: "Security Operator",
+  email: "soc-admin@contexta.io",
+  department: "Security Operations Center",
+  role: "SOC Lead Analyst",
+  emailAlerts: true,
+  criticalAlerts: true,
+  weeklyReports: true,
+  alertThreshold: "high",
+  notificationFrequency: "realtime",
+  twoFactorAuth: true,
+  sessionTimeout: "480",
+  passwordExpiry: "90",
+  loginNotifications: true,
+  theme: "dark",
+  language: "en",
+  dateFormat: "YYYY-MM-DD",
+  timezone: "UTC",
+  dataRetention: "12",
+  autoBackup: true,
+  logLevel: "INFO",
+};
+
 export default function SettingsView() {
   const { theme, setTheme } = useTheme();
 
-  const [settings, setSettings] = useState({
-    fullName: "Security Operator",
-    email: "demo-user@contexta.io",
-    department: "Security Operations Center",
-    role: "SOC Lead Analyst",
+  const [settings, setSettings] = useState<SettingsState>(INITIAL_SETTINGS);
+  const [loading, setLoading] = useState(true);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-    emailAlerts: true,
-    criticalAlerts: true,
-    weeklyReports: true,
-    alertThreshold: "high",
-    notificationFrequency: "realtime",
-
-    twoFactorAuth: true,
-    sessionTimeout: "480",
-    passwordExpiry: "90",
-    loginNotifications: true,
-
-    theme: "dark",
-    language: "en",
-    dateFormat: "YYYY-MM-DD",
-    timezone: "UTC",
-
-    dataRetention: "12",
-    autoBackup: true,
-    logLevel: "INFO",
-  });
-
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
-    "idle",
-  );
+  useEffect(() => {
+    let active = true;
+    const loadSettings = async () => {
+      setLoading(true);
+      setErrorMessage(null);
+      try {
+        const res = await settingsApi.get();
+        if (!active) return;
+        const merged = {
+          ...INITIAL_SETTINGS,
+          ...(res?.settings || {}),
+        } as SettingsState;
+        setSettings(merged);
+        if (merged.theme === "light" || merged.theme === "dark" || merged.theme === "auto") {
+          setTheme(merged.theme);
+        }
+      } catch (err: unknown) {
+        if (!active) return;
+        setErrorMessage(err instanceof Error ? err.message : "Failed to load persisted settings");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadSettings();
+    return () => {
+      active = false;
+    };
+  }, [setTheme]);
 
   useEffect(() => {
     setSettings((prev) => ({ ...prev, theme }));
   }, [theme]);
 
-  const handleInputChange = (field: string, value: string | boolean) => {
+  const handleInputChange = (field: keyof SettingsState, value: string | boolean) => {
     setSettings((prev) => ({
       ...prev,
       [field]: value,
     }));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     setSaveStatus("saving");
-    setTimeout(() => {
+    setErrorMessage(null);
+    try {
+      const res = await settingsApi.update(settings as unknown as Record<string, unknown>);
+      setSettings((prev) => ({
+        ...prev,
+        ...(res?.settings || {}),
+      }));
       setSaveStatus("saved");
       setTimeout(() => setSaveStatus("idle"), 3000);
-    }, 600);
+    } catch (err: unknown) {
+      setSaveStatus("error");
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to persist configuration to backend"
+      );
+    }
   };
 
   return (
     <div className="space-y-4 max-w-4xl">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <div className="text-white text-base font-bold tracking-widest uppercase flex items-center gap-2">
             <span className="text-cyan-400">⚙</span> PLATFORM CONFIGURATION & SOC SETTINGS
+            {loading && <Loader2 size={14} className="animate-spin text-cyan-400" />}
           </div>
           <p style={{ color: C.muted, fontSize: 11 }} className="mt-0.5">
-            Operator profile, notification routing, and cryptographic policy controls
+            Database-backed operator configuration and security policy controls (Admin write required)
           </p>
         </div>
         <button
           onClick={handleSave}
-          disabled={saveStatus === "saving"}
-          style={{
-            background: `${C.accent}22`,
-            border: `1px solid ${C.accent}55`,
-            color: C.accent,
-          }}
-          className="flex items-center gap-1.5 px-4 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition"
+          disabled={saveStatus === "saving" || loading}
+          style={{ background: `${C.accent}22`, border: `1px solid ${C.accent}55`, color: C.accent }}
+          className="flex items-center gap-1.5 px-4 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition disabled:opacity-50"
         >
-          <Save size={14} />
+          {saveStatus === "saving" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
           <span>{saveStatus === "saving" ? "SAVING..." : "SAVE SETTINGS"}</span>
         </button>
       </div>
@@ -120,19 +176,26 @@ export default function SettingsView() {
           className="p-2.5 rounded text-xs font-mono flex items-center gap-2"
         >
           <CheckCircle2 size={15} />
-          <span>Configuration persisted to database and active session.</span>
+          <span>Configuration persisted to database.</span>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div
+          style={{
+            background: "rgba(239,68,68,0.15)",
+            border: "1px solid rgba(239,68,68,0.45)",
+            color: "#FCA5A5",
+          }}
+          className="p-2.5 rounded text-xs font-mono flex items-center gap-2"
+        >
+          <AlertCircle size={15} />
+          <span>{errorMessage}</span>
         </div>
       )}
 
       {/* Operator Profile */}
-      <section
-        style={{
-          background: C.card,
-          border: `1px solid ${C.border}`,
-          borderRadius: 8,
-          padding: 16,
-        }}
-      >
+      <section style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
         <div className="flex items-center gap-2 mb-3">
           <User className="w-4 h-4 text-cyan-400" />
           <h2 style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1 }}>
@@ -184,14 +247,7 @@ export default function SettingsView() {
       </section>
 
       {/* Notification Preferences */}
-      <section
-        style={{
-          background: C.card,
-          border: `1px solid ${C.border}`,
-          borderRadius: 8,
-          padding: 16,
-        }}
-      >
+      <section style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
         <div className="flex items-center gap-2 mb-3">
           <Bell className="w-4 h-4 text-amber-400" />
           <h2 style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1 }}>
@@ -249,7 +305,7 @@ export default function SettingsView() {
                 style={{ background: C.surface, borderColor: C.border }}
                 className="w-full border rounded px-3 py-1.5 text-white focus:outline-none focus:border-cyan-400 uppercase"
               >
-                <option value="realtime">Real-Time (SSE/WebSocket)</option>
+                <option value="realtime">Real-Time</option>
                 <option value="hourly">Hourly Batch</option>
                 <option value="daily">Daily Digest</option>
               </select>
@@ -259,14 +315,7 @@ export default function SettingsView() {
       </section>
 
       {/* Security & Token Policy */}
-      <section
-        style={{
-          background: C.card,
-          border: `1px solid ${C.border}`,
-          borderRadius: 8,
-          padding: 16,
-        }}
-      >
+      <section style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
         <div className="flex items-center gap-2 mb-3">
           <Lock className="w-4 h-4 text-red-400" />
           <h2 style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1 }}>

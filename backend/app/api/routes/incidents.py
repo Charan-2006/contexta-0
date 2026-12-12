@@ -5,7 +5,8 @@ Provides endpoints for incident lifecycle management.
 """
 
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, status, Query
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -13,10 +14,17 @@ from app.database import get_db
 from app.schemas.incident import IncidentCreate, IncidentResponse, IncidentUpdate
 from app.services.incident_service import IncidentService
 from app.auth.jwt import get_current_active_user, TokenData
-from app.ledger.chain import get_ledger, LedgerEventTypes
+from app.ledger.chain import LedgerEventTypes
+from app.services.ledger_service import LedgerService
 
 logger = structlog.get_logger()
 router = APIRouter()
+
+
+class IncidentCloseRequest(BaseModel):
+    """Optional JSON body for closing an incident."""
+    resolution_notes: Optional[str] = None
+    resolution: Optional[str] = None
 
 
 @router.post("/", response_model=IncidentResponse, status_code=status.HTTP_201_CREATED)
@@ -46,18 +54,8 @@ async def create_incident(
         iocs=incident_data.iocs
     )
     
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.INCIDENT_CREATED,
-        data={
-            "incident_id": str(incident.id),
-            "title": incident.title,
-            "severity": incident.severity
-        },
-        actor=current_user.user_id
-    )
-    
+    # Ledger: IncidentService.create_incident records "incident_created" to ledger_blocks.
+
     logger.info(
         "Incident created",
         incident_id=str(incident.id),
@@ -153,17 +151,8 @@ async def update_incident(
             detail="Incident not found"
         )
     
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.INCIDENT_UPDATED,
-        data={
-            "incident_id": incident_id,
-            "updates": update_data.model_dump(exclude_unset=True)
-        },
-        actor=current_user.user_id
-    )
-    
+    # Ledger: IncidentService.update_incident records "incident_updated" to ledger_blocks.
+
     return incident
 
 
@@ -194,16 +183,17 @@ async def start_incident_response(
             detail="Incident not found"
         )
     
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.INCIDENT_STATUS_CHANGED,
+    # Log to the persistent ledger
+    await LedgerService(db).append_block(
+        action_type=LedgerEventTypes.INCIDENT_STATUS_CHANGED,
+        actor=current_user.user_id,
+        resource_type="incident",
+        resource_id=str(result.id),
         data={
-            "incident_id": incident_id,
-            "new_status": "investigating",
+            "incident_id": str(result.id),
+            "new_status": result.status.value if hasattr(result.status, "value") else str(result.status),
             "action": "response_started"
         },
-        actor=current_user.user_id
     )
     
     logger.info(
@@ -218,18 +208,31 @@ async def start_incident_response(
 @router.post("/{incident_id}/close")
 async def close_incident(
     incident_id: str,
-    resolution_notes: str,
+    resolution_notes: Optional[str] = Query(None, description="Resolution summary notes"),
+    close_data: Optional[IncidentCloseRequest] = Body(None),
     current_user: TokenData = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
     """
     Close an incident with resolution notes.
     """
+    notes = (
+        resolution_notes
+        or (close_data.resolution_notes if close_data else None)
+        or (close_data.resolution if close_data else None)
+    )
+    if not notes or not notes.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="resolution_notes or resolution is required"
+        )
+    notes = notes.strip()
+
     incident_service = IncidentService(db)
     
     incident = await incident_service.close_incident(
         incident_id,
-        resolution_notes=resolution_notes,
+        resolution_notes=notes,
         closed_by=current_user.user_id
     )
     
@@ -239,17 +242,8 @@ async def close_incident(
             detail="Incident not found"
         )
     
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.INCIDENT_CLOSED,
-        data={
-            "incident_id": incident_id,
-            "resolution": resolution_notes[:500]  # Truncate for ledger
-        },
-        actor=current_user.user_id
-    )
-    
+    # Ledger: IncidentService.close_incident records "incident_closed" to ledger_blocks.
+
     logger.info(
         "Incident closed",
         incident_id=incident_id,

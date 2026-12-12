@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { apiClient } from "@/lib/api";
 
 interface TimelineEvent {
   id: string;
@@ -36,13 +37,6 @@ export const IncidentTimeline: React.FC<IncidentTimelineProps> = ({ incidentId }
     setExpandedEvents((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const buildApiUrl = (path: string) => {
-    const baseRaw = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").trim();
-    const base = baseRaw.replace(/\/+$/, "");
-    const p = path.startsWith("/") ? path : `/${path}`;
-    return `${base}${p}`;
-  };
-
   useEffect(() => {
     if (!incidentId) return;
 
@@ -50,14 +44,18 @@ export const IncidentTimeline: React.FC<IncidentTimelineProps> = ({ incidentId }
       setIsLoading(true);
       setError(null);
       try {
-        const url = buildApiUrl(`/api/incidents/${incidentId}/timeline`);
-        const res = await fetch(url);
-        if (!res.ok) {
-          throw new Error(`Failed to fetch timeline: ${res.status}`);
-        }
-        const data = await res.json();
-        // Backend returns { timeline: [...] } or just an array. Supporting both just in case.
-        setEvents(Array.isArray(data) ? data : data.timeline || []);
+        const data = await apiClient.get<
+          Array<Record<string, any>> | { timeline?: Array<Record<string, any>> }
+        >(`/incidents/${encodeURIComponent(incidentId)}/timeline`);
+        const rawEvents = Array.isArray(data) ? data : data.timeline || [];
+        const normalized: TimelineEvent[] = rawEvents.map((item, idx) => ({
+          id: String(item.id || `evt-${idx}`),
+          timestamp: String(item.timestamp || new Date().toISOString()),
+          event_type: String(item.event_type || item.event || "EVENT"),
+          summary: String(item.summary || item.details || ""),
+          payload: item.payload ?? item,
+        }));
+        setEvents(normalized);
       } catch (err) {
         setError("Failed to load timeline events.");
         

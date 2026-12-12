@@ -13,6 +13,8 @@ from app.models.risk import Risk, RiskScore
 from app.models.incident import Incident, IncidentAnalysis
 from app.models.ledger import LedgerBlock
 from app.models.playbook import Playbook, PlaybookExecution
+from app.models.topology import TopologyEdge
+from app.models.settings import PlatformSetting
 
 __all__ = [
     "DBBaseModel",
@@ -28,4 +30,6 @@ __all__ = [
     "LedgerBlock",
     "Playbook",
     "PlaybookExecution",
+    "TopologyEdge",
+    "PlatformSetting",
 ]

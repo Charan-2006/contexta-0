@@ -7,16 +7,21 @@ Includes a built-in discussion engine that works without external AI APIs.
 
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, status, Query
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 import re
 import hashlib
+import json
+import uuid
 
 from app.database import get_db
 from app.agents.orchestrator import get_orchestrator
+from app.models.incident import IncidentAnalysis
 from app.services.incident_service import IncidentService
-from app.auth.jwt import get_current_active_user, get_current_user_optional, TokenData
-from app.ledger.chain import get_ledger, LedgerEventTypes
+from app.auth.jwt import get_current_active_user, TokenData
+from app.ledger.chain import LedgerEventTypes
+from app.services.ledger_service import LedgerService
 from app.services.gemini_service import GeminiService, GeminiServiceError
 
 logger = structlog.get_logger()
@@ -484,14 +489,16 @@ async def analyze_incident(
         None,
         description="Specific agents to use (analyst, intel, forensics, business, response). Uses all if not specified."
     ),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    current_user: TokenData = Depends(get_current_active_user),
     db: Optional[AsyncSession] = Depends(get_db)
 ):
     """
     Run AI agent analysis on an incident.
+
+    Authentication is required for every incident_id, including 'demo'.
     """
-    
-    # DEMO MODE: Bypass auth and logic if incident_id is 'demo'
+
+    # DEMO MODE: canned/LLM discussion when incident_id is 'demo' (auth still required)
     if incident_id == "demo":
         import asyncio
         from datetime import datetime, timedelta
@@ -554,13 +561,6 @@ async def analyze_incident(
                 "generated_by": "built-in"
             }
 
-    # Normal flow requires auth
-    if not current_user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated"
-        )
-
     # Get incident data
     incident_service = IncidentService(db)
     incident = await incident_service.get_incident(incident_id)
@@ -579,9 +579,12 @@ async def analyze_incident(
         "severity": incident.severity.value if hasattr(incident.severity, "value") else str(incident.severity),
         "type": getattr(incident, "incident_type", "security_incident"),
         "status": incident.status.value if hasattr(incident.status, "value") else str(incident.status),
-        "created_at": incident.created_at.isoformat() if incident.created_at else None
+        "created_at": incident.created_at.isoformat() if incident.created_at else None,
+        "iocs": incident.iocs or {},
+        "affected_assets": incident.affected_assets or [],
+        "risk_id": str(incident.risk_id) if incident.risk_id else None,
     }
-    
+
     # Get orchestrator
     orchestrator = get_orchestrator()
     
@@ -598,32 +601,212 @@ async def analyze_incident(
         
         result = await orchestrator.targeted_analysis(
             incident_data=incident_data,
-            agent_types=agents
+            agent_types=agents,
+            db=db,
         )
     else:
-        # Full multi-agent analysis
-        result = await orchestrator.full_analysis(incident_data=incident_data)
+        # Full 3-stage DAG; agents gather read-only evidence through the DB toolkit
+        result = await orchestrator.full_analysis(incident_data=incident_data, db=db)
     
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.ANALYSIS_COMPLETE,
+    # Persist the run to incident_analyses (one row per agent + one consensus row)
+    run_id = await _persist_analysis_run(incident_service, incident.id, result)
+    consensus = result.get("consensus_report") or {}
+
+    # Log to the persistent ledger
+    await LedgerService(db).append_block(
+        action_type=LedgerEventTypes.ANALYSIS_COMPLETE,
+        actor=current_user.user_id,
+        resource_type="incident",
+        resource_id=str(incident.id),
         data={
-            "incident_id": incident_id,
+            "incident_id": str(incident.id),
+            "analysis_run_id": run_id,
             "agents_used": agents or ["all"],
-            "consensus_severity": result.get("consensus_report", {}).get("consensus_severity")
+            "agents_reporting": consensus.get("agents_reporting"),
+            "consensus_severity": consensus.get("consensus_severity"),
+            "generated_by": result.get("generated_by"),
         },
-        actor=current_user.user_id
     )
-    
+    await db.commit()
+
     logger.info(
         "Agent analysis complete",
         incident_id=incident_id,
-        agents=agents or "all",
+        analysis_run_id=run_id,
+        agents_reporting=consensus.get("agents_reporting"),
+        generated_by=result.get("generated_by"),
         user_id=current_user.user_id
     )
-    
+
+    result["analysis_run_id"] = run_id
+    result["persisted"] = True
     return result
+
+
+CONSENSUS_ROW = "consensus"
+
+
+def _json_safe(value: Any) -> Any:
+    """Round-trip through JSON so JSON columns never receive datetimes/enums."""
+    return json.loads(json.dumps(value, default=str))
+
+
+def _rec_texts(recommendations: Any) -> List[str]:
+    out = []
+    for rec in recommendations or []:
+        if isinstance(rec, dict):
+            rec = rec.get("recommendation") or rec.get("action") or json.dumps(rec, default=str)
+        if rec:
+            out.append(str(rec))
+    return out
+
+
+async def _persist_analysis_run(
+    incident_service: IncidentService,
+    incident_uuid: uuid.UUID,
+    result: Dict[str, Any],
+) -> str:
+    """
+    Store one orchestrator run in ``incident_analyses``:
+    one row per agent (``agent_type`` = agent) plus one ``agent_type="consensus"``
+    row whose ``consensus_report`` holds the JSON consensus. All rows share a
+    ``run_id`` inside ``analysis_result``. ``confidence_score`` is stored 0-100.
+    """
+    run_id = str(uuid.uuid4())
+
+    for agent_type, agent in (result.get("agent_results") or {}).items():
+        confidence = float(agent.get("confidence") or 0.0)
+        await incident_service.save_analysis(
+            incident_id=incident_uuid,
+            agent_type=agent_type,
+            analysis_result=_json_safe({
+                "run_id": run_id,
+                "agent_name": agent.get("agent_name"),
+                "status": agent.get("status"),
+                "generated_by": agent.get("generated_by"),
+                "summary": agent.get("summary"),
+                "severity": agent.get("severity"),
+                "timestamp": agent.get("timestamp"),
+                "evidence_refs": agent.get("evidence_refs") or [],
+                "analysis": agent.get("analysis") or {},
+            }),
+            confidence_score=round(confidence * 100, 1),
+            recommendations=_rec_texts(agent.get("recommendations")),
+        )
+
+    consensus = result.get("consensus_report") or {}
+    await incident_service.save_analysis(
+        incident_id=incident_uuid,
+        agent_type=CONSENSUS_ROW,
+        analysis_result=_json_safe({
+            "run_id": run_id,
+            "generated_by": result.get("generated_by"),
+            "analysis_timestamp": result.get("analysis_timestamp"),
+            "analysis_duration_seconds": result.get("analysis_duration_seconds"),
+            "agents_used": list((result.get("agent_results") or {}).keys()),
+            "errors": result.get("errors"),
+            "tool_calls": result.get("tool_calls") or [],
+            "dag_stages": (result.get("dag") or {}).get("stages") or [],
+        }),
+        confidence_score=float(consensus.get("confidence_percent") or 0.0),
+        recommendations=_rec_texts(consensus.get("prioritized_recommendations")),
+        consensus_report=json.dumps(consensus, default=str),
+    )
+    return run_id
+
+
+def _analysis_row(row: IncidentAnalysis) -> Dict[str, Any]:
+    stored = row.analysis_result or {}
+    confidence_pct = float(row.confidence_score or 0.0)
+    data = {
+        "id": str(row.id),
+        "run_id": stored.get("run_id"),
+        "agent_type": row.agent_type,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "confidence": round(confidence_pct / 100, 4),
+        "confidence_percent": confidence_pct,
+        "recommendations": row.recommendations or [],
+        "analysis_result": stored,
+    }
+    if row.consensus_report:
+        try:
+            data["consensus_report"] = json.loads(row.consensus_report)
+        except (TypeError, ValueError):
+            data["consensus_report"] = row.consensus_report
+    return data
+
+
+@router.get("/analyses/{incident_id}")
+async def get_incident_analyses(
+    incident_id: str,
+    limit: int = Query(10, ge=1, le=100, description="Maximum analysis runs to return"),
+    current_user: TokenData = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Persisted multi-agent analyses for an incident, newest first.
+
+    ``runs`` groups the rows of each analysis run (consensus + per-agent
+    results); ``records`` is the flat list of ``incident_analyses`` rows.
+    Confidence is reported as ``confidence`` (0-1) and ``confidence_percent``.
+    """
+    incident = await IncidentService(db).get_incident(incident_id)
+    if not incident:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+
+    rows = (await db.execute(
+        select(IncidentAnalysis)
+        .where(IncidentAnalysis.incident_id == incident.id)
+        .order_by(IncidentAnalysis.created_at.desc(), IncidentAnalysis.id)
+    )).scalars().all()
+    records = [_analysis_row(r) for r in rows]
+
+    runs: Dict[str, Dict[str, Any]] = {}
+    for rec in records:
+        key = rec["run_id"] or rec["id"]  # rows saved before run ids existed stand alone
+        run = runs.get(key)
+        if run is None:
+            if len(runs) >= limit:
+                continue
+            run = runs[key] = {
+                "run_id": rec["run_id"],
+                "created_at": rec["created_at"],
+                "generated_by": None,
+                "consensus_report": None,
+                "tool_calls": [],
+                "dag_stages": [],
+                "agent_results": {},
+            }
+        if rec["agent_type"] == CONSENSUS_ROW:
+            run["consensus_report"] = rec.get("consensus_report")
+            run["generated_by"] = rec["analysis_result"].get("generated_by")
+            run["analysis_duration_seconds"] = rec["analysis_result"].get("analysis_duration_seconds")
+            run["tool_calls"] = rec["analysis_result"].get("tool_calls") or []
+            run["dag_stages"] = rec["analysis_result"].get("dag_stages") or []
+        else:
+            stored = rec["analysis_result"]
+            run["agent_results"][rec["agent_type"]] = {
+                "agent_type": rec["agent_type"],
+                "agent_name": stored.get("agent_name"),
+                "status": stored.get("status"),
+                "generated_by": stored.get("generated_by"),
+                "summary": stored.get("summary"),
+                "severity": stored.get("severity"),
+                "confidence": rec["confidence"],
+                "recommendations": rec["recommendations"],
+                "evidence_refs": stored.get("evidence_refs") or [],
+                "analysis": stored.get("analysis") or {},
+            }
+
+    run_list = list(runs.values())
+    return {
+        "incident_id": str(incident.id),
+        "total_runs": len(run_list),
+        "total_records": len(records),
+        "latest": run_list[0] if run_list else None,
+        "runs": run_list,
+        "records": records,
+    }
 
 
 @router.get("/status")
@@ -653,7 +836,8 @@ async def query_agent(
     agent_type: str,
     query: str,
     context: Optional[Dict[str, Any]] = None,
-    current_user: TokenData = Depends(get_current_active_user)
+    current_user: TokenData = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db)
 ):
     """
     Query a specific agent directly with custom input.
@@ -683,16 +867,17 @@ async def query_agent(
     
     result = await agent.analyze(incident_data, context)
     
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.AGENT_INVOKED,
+    # Log to the persistent ledger
+    await LedgerService(db).append_block(
+        action_type=LedgerEventTypes.AGENT_INVOKED,
+        actor=current_user.user_id,
+        resource_type="agent",
+        resource_id=agent_type,
         data={
             "agent_type": agent_type,
             "query_length": len(query),
             "has_context": context is not None
         },
-        actor=current_user.user_id
     )
     
     return result

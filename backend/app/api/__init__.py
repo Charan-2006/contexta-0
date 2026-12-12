@@ -5,8 +5,9 @@ This package contains all FastAPI route definitions.
 """
 
 from typing import Dict, Any
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Depends
 
+from app.auth.jwt import get_current_active_user, TokenData
 from app.api.routes import (
     auth,
     risks,
@@ -18,6 +19,9 @@ from app.api.routes import (
     twin,
     cves,
     admin,
+    logs,
+    reports,
+    settings,
 )
 
 # Main API router
@@ -34,6 +38,9 @@ api_router.include_router(ledger.router, prefix="/ledger", tags=["Audit Ledger"]
 api_router.include_router(twin.router, prefix="/twin", tags=["Digital Twin"])
 api_router.include_router(cves.router, prefix="/cves", tags=["CVE Management"])
 api_router.include_router(admin.router, prefix="/admin", tags=["Admin"])
+api_router.include_router(logs.router, prefix="/logs", tags=["Security Logs"])
+api_router.include_router(reports.router, prefix="/reports", tags=["Reports"])
+api_router.include_router(settings.router, prefix="/settings", tags=["Platform Settings"])
 
 # ML Model telemetry / health router
 ml_router = APIRouter(prefix="/ml", tags=["ML Telemetry"])
@@ -58,7 +65,10 @@ async def get_ml_health():
     }
 
 @ml_router.post("/predict")
-async def predict_ml_threat(features: Dict[str, Any] = Body(default={})):
+async def predict_ml_threat(
+    features: Dict[str, Any] = Body(default={}),
+    current_user: TokenData = Depends(get_current_active_user),
+):
     """
     Real-time inference endpoint for network telemetry flow classification
     using the ML Ensemble pipeline (GradientBoosting + RandomForest + MLP).

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { Loader2 } from "lucide-react";
+import { apiClient } from "@/lib/api";
 
 interface TopologyNode {
   id: string;
@@ -60,20 +61,12 @@ export default function SimulationPanel() {
   const [result, setResult] = useState<SimulationPanelResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const buildApiUrl = (path: string) => {
-    const baseRaw = (process.env.NEXT_PUBLIC_API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").trim();
-    const base = baseRaw.replace(/\/+$/, "");
-    const p = path.startsWith("/") ? path : `/${path}`;
-    return `${base}${p}`;
-  };
-
   useEffect(() => {
     const fetchTopology = async () => {
       try {
-        const url = buildApiUrl("/api/twin/export");
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`${res.status}`);
-        const data = await res.json();
+        const data = await apiClient.get<
+          TopologyNode[] | { nodes?: TopologyNode[]; topology?: TopologyNode[] }
+        >("/twin/export");
         const fetched: TopologyNode[] = Array.isArray(data)
           ? data
           : data.nodes || data.topology || [];
@@ -90,17 +83,14 @@ export default function SimulationPanel() {
     setError(null);
     setResult(null);
     try {
-      const url = buildApiUrl("/api/twin/simulate");
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          attack_type: simType,
-          entry_point: selectedNode,
-        }),
+      const data = await apiClient.post<{
+        blast_radius?: string[];
+        reachable_nodes?: string[];
+        paths_found?: { path: string[]; risk_score: number; description?: string }[];
+      }>("/twin/simulate", {
+        attack_type: simType,
+        entry_point: selectedNode,
       });
-      if (!res.ok) throw new Error(`Simulation failed: ${res.status}`);
-      const data = await res.json();
 
       setResult({
         reachable_nodes: data.blast_radius || data.reachable_nodes || [],

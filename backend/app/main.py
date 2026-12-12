@@ -14,6 +14,7 @@ import time
 from app.config import get_settings
 from app.database import init_db
 from app.api import api_router
+from app.middleware.rate_limit import RateLimitMiddleware
 from app.utils.logging import setup_logging
 from app.workers.scheduler import setup_scheduler, shutdown_scheduler
 
@@ -32,7 +33,10 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("Starting Contexta Backend", version="1.0.0")
-    
+
+    # Fail fast on placeholder/short secrets in production (raises RuntimeError)
+    settings.validate_production_secrets()
+
     # Initialize database (auto create_all only in development/testing mode, migrations in production)
     if settings.app_env != "production":
         try:
@@ -62,7 +66,37 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error("Startup seeding failed", error=str(e))
         # Continue startup even if seeding fails
-    
+
+    # Ensure the persistent audit ledger has its genesis block
+    try:
+        from app.database import AsyncSessionLocal
+        from app.services.ledger_service import LedgerService
+
+        async with AsyncSessionLocal() as db:
+            await LedgerService(db).initialize_ledger()
+            await db.commit()
+    except Exception as e:
+        logger.error("Ledger initialization failed", error=str(e))
+
+    # Rehydrate the digital twin from persisted assets / topology_edges
+    try:
+        from app.database import AsyncSessionLocal
+        from app.services.topology_service import TopologyService
+        from app.twin.engine import get_twin_engine
+
+        twin = get_twin_engine()
+        async with AsyncSessionLocal() as db:
+            source = await TopologyService(db).hydrate(twin)
+            await db.commit()  # persists generated default edges, if any
+        logger.info(
+            "Digital twin hydrated",
+            source=source,
+            nodes=twin.graph.number_of_nodes(),
+            edges=twin.graph.number_of_edges(),
+        )
+    except Exception as e:
+        logger.error("Digital twin hydration failed", error=str(e))
+
     # Start background scheduler
     setup_scheduler()
     logger.info("Background scheduler started")
@@ -107,18 +141,25 @@ app = FastAPI(
     ```
     """,
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    # Interactive docs and the OpenAPI schema are off in production (unless DEBUG)
+    docs_url="/docs" if settings.docs_enabled else None,
+    redoc_url="/redoc" if settings.docs_enabled else None,
+    openapi_url="/openapi.json" if settings.docs_enabled else None,
     lifespan=lifespan
 )
 
-# Configure CORS
+# Rate limiting. Added before CORS so CORS is the outer layer and 429s still
+# carry CORS headers the browser can read.
+app.add_middleware(RateLimitMiddleware)
+
+# Configure CORS (explicit methods/headers; no wildcards with credentials)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    expose_headers=["Retry-After", "X-Process-Time", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
 )
 
 
@@ -176,8 +217,8 @@ async def detailed_health_check():
     """
     Detailed health check with component status.
     """
-    from app.database import async_engine
-    from app.ledger.chain import get_ledger
+    from app.database import async_engine, AsyncSessionLocal
+    from app.services.ledger_service import LedgerService
     from app.twin.engine import get_twin_engine
     from sqlalchemy import text
     
@@ -191,14 +232,15 @@ async def detailed_health_check():
     except Exception as e:
         components["database"] = {"status": "unhealthy", "error": str(e)}
     
-    # Check ledger
+    # Check persistent ledger
     try:
-        ledger = get_ledger()
-        verification = ledger.verify_chain()
+        async with AsyncSessionLocal() as db:
+            verification = await LedgerService(db).verify_chain()
         components["ledger"] = {
             "status": "healthy" if verification["valid"] else "degraded",
-            "blocks": len(ledger.chain),
-            "integrity": verification["valid"]
+            "blocks": verification["blocks_verified"],
+            "integrity": verification["valid"],
+            "storage": "database",
         }
     except Exception as e:
         components["ledger"] = {"status": "unhealthy", "error": str(e)}
@@ -209,7 +251,8 @@ async def detailed_health_check():
         components["digital_twin"] = {
             "status": "healthy",
             "nodes": twin.graph.number_of_nodes(),
-            "edges": twin.graph.number_of_edges()
+            "edges": twin.graph.number_of_edges(),
+            "source": twin.source,
         }
     except Exception as e:
         components["digital_twin"] = {"status": "unhealthy", "error": str(e)}

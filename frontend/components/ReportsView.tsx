@@ -1,10 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
   BarChart,
   Bar,
-  LineChart,
-  Line,
   PieChart,
   Pie,
   Cell,
@@ -14,10 +13,9 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
-  AreaChart,
-  Area,
 } from "recharts";
-import { Download, FileText, BarChart3 } from "lucide-react";
+import { Download, RefreshCw, BarChart3, Loader2, ShieldCheck } from "lucide-react";
+import { reportsApi, type ReportSummary } from "@/lib/api";
 
 const C = {
   surface: "#0B1224",
@@ -36,157 +34,202 @@ const C = {
   red: "#EF4444",
 };
 
-const PIE_COLORS = [C.cyan, C.purple, C.indigo, C.warning, C.green, C.red];
+const PIE_COLORS = [C.red, C.warning, C.cyan, C.green, C.purple];
+
+function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || Number.isNaN(seconds)) {
+    return "N/A";
+  }
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  if (seconds < 3600) return `${(seconds / 60).toFixed(1)}m`;
+  return `${(seconds / 3600).toFixed(1)}h`;
+}
 
 export default function ReportsView() {
-  const monthlyIncidents = [
-    { month: "Jan", incidents: 32, resolved: 28, pending: 4 },
-    { month: "Feb", incidents: 45, resolved: 38, pending: 7 },
-    { month: "Mar", incidents: 38, resolved: 34, pending: 4 },
-    { month: "Apr", incidents: 52, resolved: 45, pending: 7 },
-    { month: "May", incidents: 48, resolved: 42, pending: 6 },
-    { month: "Jun", incidents: 61, resolved: 54, pending: 7 },
-  ];
+  const [summary, setSummary] = useState<ReportSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const vulnerabilityTypes = [
-    { name: "SQL Injection", value: 28 },
-    { name: "Cross-Site Scripting", value: 24 },
-    { name: "Auth Breakdown", value: 32 },
-    { name: "Weak Encryption", value: 21 },
-    { name: "API Security", value: 26 },
-    { name: "Other Anomaly", value: 30 },
-  ];
+  const loadSummary = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await reportsApi.summary();
+      setSummary(data);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load report summary");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const complianceData = [
-    { framework: "ISO 27001", compliant: 87, percentage: 87 },
-    { framework: "GDPR", compliant: 92, percentage: 92 },
-    { framework: "HIPAA", compliant: 79, percentage: 79 },
-    { framework: "PCI-DSS", compliant: 84, percentage: 84 },
-    { framework: "SOC 2 Type II", compliant: 91, percentage: 91 },
-  ];
+  useEffect(() => {
+    loadSummary();
+  }, []);
 
-  const spendingData = [
-    { category: "Incident Response", amount: 245 },
-    { category: "Vulnerability Mgmt", amount: 189 },
-    { category: "Access Control", amount: 156 },
-    { category: "Network Security", amount: 234 },
-    { category: "Data Protection", amount: 178 },
-    { category: "Threat Intel Feeds", amount: 92 },
-  ];
+  const handleExport = async (format: "csv" | "json") => {
+    setExporting(format);
+    setError(null);
+    try {
+      const blob = await reportsApi.export(format);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `contexta-security-report.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()} report`);
+    } finally {
+      setExporting(null);
+    }
+  };
 
-  const threatTrend = [
-    { week: "Wk 1", phishing: 12, malware: 8, ddos: 4, zero_day: 1 },
-    { week: "Wk 2", phishing: 15, malware: 11, ddos: 6, zero_day: 2 },
-    { week: "Wk 3", phishing: 9, malware: 14, ddos: 5, zero_day: 1 },
-    { week: "Wk 4", phishing: 18, malware: 12, ddos: 8, zero_day: 3 },
-    { week: "Wk 5", phishing: 22, malware: 16, ddos: 7, zero_day: 2 },
-    { week: "Wk 6", phishing: 19, malware: 15, ddos: 9, zero_day: 4 },
-  ];
+  const riskSeverityData = summary
+    ? [
+        { name: "Critical", count: summary.risks.by_severity.critical || 0 },
+        { name: "High", count: summary.risks.by_severity.high || 0 },
+        { name: "Medium", count: summary.risks.by_severity.medium || 0 },
+        { name: "Low", count: summary.risks.by_severity.low || 0 },
+      ]
+    : [];
 
-  const riskTimeline = [
-    { date: "Day 1", score: 68 },
-    { date: "Day 5", score: 72 },
-    { date: "Day 10", score: 64 },
-    { date: "Day 15", score: 79 },
-    { date: "Day 20", score: 75 },
-    { date: "Day 25", score: 71 },
-    { date: "Day 30", score: 67 },
-  ];
+  const incidentAndLogData = summary
+    ? ["critical", "high", "medium", "low"].map((sev) => ({
+        severity: sev.toUpperCase(),
+        incidents: summary.incidents.by_severity[sev] || 0,
+        logs: summary.security_logs.by_severity[sev] || 0,
+      }))
+    : [];
+
+  const assetCriticalityData = summary
+    ? Object.entries(summary.assets.by_criticality).map(([k, v]) => ({
+        criticality: k.replace(/_/g, " ").toUpperCase(),
+        count: v,
+      }))
+    : [];
 
   const reportCards = [
-    { title: "TOTAL INCIDENTS", value: "283", change: "↓ 12%", trend: "down", color: C.cyan },
-    { title: "AVG RESOLUTION TIME", value: "4.2h", change: "↓ 18%", trend: "down", color: C.green },
-    { title: "CRITICAL VULNS", value: "18", change: "↑ 3", trend: "up", color: C.red },
-    { title: "COMPLIANCE INDEX", value: "86.6%", change: "↑ 2.4%", trend: "up", color: C.purple },
+    {
+      title: "TOTAL INCIDENTS",
+      value: summary ? String(summary.incidents.total) : "—",
+      sub: summary ? `${summary.incidents.open} open · ${summary.incidents.resolved} resolved` : "Loading...",
+      color: C.cyan,
+    },
+    {
+      title: "AVG RESOLUTION (MTTR)",
+      value: summary ? formatDuration(summary.incidents.mttr_seconds) : "—",
+      sub: summary ? `MTTD: ${formatDuration(summary.incidents.mttd_seconds)}` : "Loading...",
+      color: C.green,
+    },
+    {
+      title: "CRITICAL RISKS",
+      value: summary ? String(summary.risks.by_severity.critical || 0) : "—",
+      sub: summary ? `Avg BWVS: ${summary.risks.average_bwvs}/100` : "Loading...",
+      color: C.red,
+    },
+    {
+      title: "LEDGER INTEGRITY",
+      value: summary ? (summary.ledger_blocks.valid ? "VERIFIED" : "INVALID") : "—",
+      sub: summary ? `${summary.ledger_blocks.count} blocks · ${summary.security_logs.total} SIEM logs` : "Loading...",
+      color: summary?.ledger_blocks.valid ? C.green : C.warning,
+    },
   ];
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <div className="text-white text-base font-bold tracking-widest uppercase flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-purple-400" /> SECURITY REPORTS & ANALYTICS INTELLIGENCE
+            <BarChart3 className="w-4 h-4 text-purple-400" /> SECURITY REPORTS & LIVE TELEMETRY
           </div>
           <p style={{ color: C.muted, fontSize: 11 }} className="mt-0.5">
-            Comprehensive telemetry summaries and executive risk vectors
+            Aggregated metrics sourced directly from SQLite/PostgreSQL tables
           </p>
         </div>
-        <button
-          onClick={() => alert("Report generation compiled. Ledger export ready.")}
-          style={{
-            background: `${C.accent}22`,
-            border: `1px solid ${C.accent}55`,
-            color: C.accent,
-          }}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition"
-        >
-          <Download size={14} />
-          <span>EXPORT ALL REPORTS</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={loadSummary}
+            disabled={loading}
+            style={{ background: C.surface, border: `1px solid ${C.border}`, color: C.muted }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono hover:text-white transition"
+          >
+            <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+            <span>REFRESH</span>
+          </button>
+          <button
+            onClick={() => handleExport("csv")}
+            disabled={exporting !== null}
+            style={{ background: `${C.accent}22`, border: `1px solid ${C.accent}55`, color: C.accent }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition"
+          >
+            {exporting === "csv" ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            <span>EXPORT CSV</span>
+          </button>
+          <button
+            onClick={() => handleExport("json")}
+            disabled={exporting !== null}
+            style={{ background: `${C.purple}22`, border: `1px solid ${C.purple}55`, color: C.purple }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition"
+          >
+            {exporting === "json" ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            <span>EXPORT JSON</span>
+          </button>
+        </div>
       </div>
 
+      {error && (
+        <div
+          style={{ background: "rgba(239,68,68,0.15)", border: "1px solid rgba(239,68,68,0.45)", color: "#FCA5A5" }}
+          className="p-2.5 rounded text-xs font-mono"
+        >
+          {error}
+        </div>
+      )}
+
       {/* KPI Cards */}
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
         {reportCards.map((card, idx) => (
           <div
             key={idx}
-            style={{
-              background: C.card,
-              border: `1px solid ${C.border}`,
-              borderRadius: 8,
-              padding: 14,
-            }}
+            style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 }}
           >
             <div style={{ color: C.muted, fontSize: 10, letterSpacing: 1.5, fontWeight: 700 }}>
               {card.title}
             </div>
-            <div className="flex items-baseline justify-between mt-2">
-              <div
-                style={{
-                  color: card.color,
-                  fontSize: 24,
-                  fontWeight: 700,
-                  fontFamily: "'JetBrains Mono', monospace",
-                  lineHeight: 1,
-                }}
-              >
-                {card.value}
-              </div>
-              <div
-                style={{
-                  color: card.trend === "up" && card.color === C.red ? C.red : C.green,
-                  fontSize: 11,
-                  fontFamily: "'JetBrains Mono', monospace",
-                  fontWeight: 600,
-                }}
-              >
-                {card.change}
-              </div>
+            <div
+              style={{
+                color: card.color,
+                fontSize: 24,
+                fontWeight: 700,
+                fontFamily: "'JetBrains Mono', monospace",
+                lineHeight: 1.1,
+                marginTop: 8,
+              }}
+            >
+              {card.value}
+            </div>
+            <div style={{ color: C.dim, fontSize: 10, fontFamily: "'JetBrains Mono', monospace", marginTop: 6 }}>
+              {card.sub}
             </div>
           </div>
         ))}
       </div>
 
       {/* Main Charts Grid */}
-      <div className="grid grid-cols-2 gap-4">
-        {/* Monthly Incidents */}
-        <div
-          style={{
-            background: C.card,
-            border: `1px solid ${C.border}`,
-            borderRadius: 8,
-            padding: 16,
-          }}
-        >
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
           <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-            MONTHLY SECURITY INCIDENTS (TRIAGE VS RESOLVED)
+            INCIDENTS & SECURITY LOGS BY SEVERITY
           </div>
           <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={monthlyIncidents}>
+            <BarChart data={incidentAndLogData}>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(99,102,241,0.15)" />
-              <XAxis dataKey="month" stroke="#7F93B8" fontSize={11} tickLine={false} />
-              <YAxis stroke="#7F93B8" fontSize={11} tickLine={false} />
+              <XAxis dataKey="severity" stroke="#7F93B8" fontSize={11} tickLine={false} />
+              <YAxis stroke="#7F93B8" fontSize={11} tickLine={false} allowDecimals={false} />
               <Tooltip
                 contentStyle={{
                   backgroundColor: C.surface,
@@ -199,39 +242,20 @@ export default function ReportsView() {
               />
               <Legend wrapperStyle={{ fontSize: 11, color: C.muted }} />
               <Bar dataKey="incidents" name="Incidents" fill={C.indigo} radius={[4, 4, 0, 0]} />
-              <Bar dataKey="resolved" name="Resolved" fill={C.green} radius={[4, 4, 0, 0]} />
-              <Bar dataKey="pending" name="Pending" fill={C.warning} radius={[4, 4, 0, 0]} />
+              <Bar dataKey="logs" name="SIEM Logs" fill={C.cyan} radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
 
-        {/* Vulnerability Distribution */}
-        <div
-          style={{
-            background: C.card,
-            border: `1px solid ${C.border}`,
-            borderRadius: 8,
-            padding: 16,
-          }}
-        >
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
           <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-            VULNERABILITY DISTRIBUTION BY EXPLOIT VETOR
+            RISKS BY BWVS SEVERITY TIER
           </div>
           <ResponsiveContainer width="100%" height={260}>
             <PieChart>
-              <Pie
-                data={vulnerabilityTypes}
-                cx="50%"
-                cy="50%"
-                labelLine={false}
-                outerRadius={85}
-                dataKey="value"
-              >
-                {vulnerabilityTypes.map((entry, index) => (
-                  <Cell
-                    key={`cell-${index}`}
-                    fill={PIE_COLORS[index % PIE_COLORS.length]}
-                  />
+              <Pie data={riskSeverityData} cx="50%" cy="50%" labelLine={false} outerRadius={85} dataKey="count">
+                {riskSeverityData.map((_, index) => (
+                  <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
                 ))}
               </Pie>
               <Tooltip
@@ -250,94 +274,17 @@ export default function ReportsView() {
         </div>
       </div>
 
-      {/* Threat Activity Trends */}
-      <div
-        style={{
-          background: C.card,
-          border: `1px solid ${C.border}`,
-          borderRadius: 8,
-          padding: 16,
-        }}
-      >
-        <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-          THREAT ACTIVITY TRENDS (LAST 6 WEEKS)
-        </div>
-        <ResponsiveContainer width="100%" height={260}>
-          <AreaChart data={threatTrend}>
-            <CartesianGrid strokeDasharray="3 3" stroke="rgba(99,102,241,0.15)" />
-            <XAxis dataKey="week" stroke="#7F93B8" fontSize={11} tickLine={false} />
-            <YAxis stroke="#7F93B8" fontSize={11} tickLine={false} />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: C.surface,
-                border: `1px solid ${C.border2}`,
-                borderRadius: "6px",
-                color: C.text,
-                fontSize: "11px",
-                fontFamily: "'JetBrains Mono', monospace",
-              }}
-            />
-            <Legend wrapperStyle={{ fontSize: 11, color: C.muted }} />
-            <Area
-              type="monotone"
-              dataKey="phishing"
-              name="Phishing"
-              stackId="1"
-              stroke={C.red}
-              fill={C.red}
-              fillOpacity={0.4}
-            />
-            <Area
-              type="monotone"
-              dataKey="malware"
-              name="Malware"
-              stackId="1"
-              stroke={C.warning}
-              fill={C.warning}
-              fillOpacity={0.4}
-            />
-            <Area
-              type="monotone"
-              dataKey="ddos"
-              name="DDoS"
-              stackId="1"
-              stroke={C.cyan}
-              fill={C.cyan}
-              fillOpacity={0.4}
-            />
-            <Area
-              type="monotone"
-              dataKey="zero_day"
-              name="Zero-Day"
-              stackId="1"
-              stroke={C.purple}
-              fill={C.purple}
-              fillOpacity={0.4}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Risk Score & Report Documents */}
-      <div className="grid grid-cols-3 gap-4">
-        {/* Risk Score Trend */}
-        <div
-          className="col-span-2"
-          style={{
-            background: C.card,
-            border: `1px solid ${C.border}`,
-            borderRadius: 8,
-            padding: 16,
-          }}
-        >
+      {/* Asset Criticality & Ledger Verification */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
           <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-            ORGANIZATIONAL RISK SCORE VELOCITY
+            ASSETS BY BUSINESS CRITICALITY ({summary?.assets.total ?? 0} TOTAL)
           </div>
           <ResponsiveContainer width="100%" height={220}>
-            <LineChart data={riskTimeline}>
+            <BarChart data={assetCriticalityData}>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(99,102,241,0.15)" />
-              <XAxis dataKey="date" stroke="#7F93B8" fontSize={11} tickLine={false} />
-              <YAxis stroke="#7F93B8" domain={[0, 100]} fontSize={11} tickLine={false} />
+              <XAxis dataKey="criticality" stroke="#7F93B8" fontSize={10} tickLine={false} />
+              <YAxis stroke="#7F93B8" fontSize={11} tickLine={false} allowDecimals={false} />
               <Tooltip
                 contentStyle={{
                   backgroundColor: C.surface,
@@ -348,97 +295,43 @@ export default function ReportsView() {
                   fontFamily: "'JetBrains Mono', monospace",
                 }}
               />
-              <Line
-                type="monotone"
-                dataKey="score"
-                name="BWVS Score"
-                stroke={C.cyan}
-                strokeWidth={2.5}
-                dot={{ fill: C.cyan, r: 4 }}
-                activeDot={{ r: 6 }}
-              />
-            </LineChart>
+              <Bar dataKey="count" name="Assets" fill={C.purple} radius={[4, 4, 0, 0]} />
+            </BarChart>
           </ResponsiveContainer>
         </div>
 
-        {/* Report Documents */}
-        <div
-          style={{
-            background: C.card,
-            border: `1px solid ${C.border}`,
-            borderRadius: 8,
-            padding: 16,
-          }}
-        >
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
           <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-            REPORT DOCUMENTS
+            AUDIT CHAIN & SNAPSHOT METADATA
           </div>
-          <div className="space-y-2">
-            {[
-              { name: "Quarterly Security Audit", date: "Jan 31, 2026", size: "4.2 MB" },
-              { name: "Incident Response Log", date: "Jan 29, 2026", size: "2.8 MB" },
-              { name: "Vulnerability Assessment", date: "Jan 27, 2026", size: "3.5 MB" },
-              { name: "Compliance Status Update", date: "Jan 25, 2026", size: "1.9 MB" },
-              { name: "Threat Intelligence Brief", date: "Jan 24, 2026", size: "2.1 MB" },
-            ].map((doc, idx) => (
-              <div
-                key={idx}
-                style={{
-                  background: C.surface,
-                  border: `1px solid ${C.border}`,
-                  borderRadius: 6,
-                }}
-                className="flex items-center gap-2.5 p-2.5 hover:border-cyan-400/40 cursor-pointer transition"
-              >
-                <FileText size={16} className="text-cyan-400 flex-shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-white truncate">
-                    {doc.name}
-                  </p>
-                  <p className="text-[10px] text-slate-400 font-mono">
-                    {doc.date} · {doc.size}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Compliance Framework Status */}
-      <div
-        style={{
-          background: C.card,
-          border: `1px solid ${C.border}`,
-          borderRadius: 8,
-          padding: 16,
-        }}
-      >
-        <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-          REGULATORY COMPLIANCE FRAMEWORK STATUS
-        </div>
-        <div className="space-y-3">
-          {complianceData.map((framework, idx) => (
-            <div key={idx} className="space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">
-                  {framework.framework}
-                </span>
-                <span className="text-xs font-mono font-bold text-cyan-400">
-                  {framework.percentage}%
-                </span>
-              </div>
-              <div style={{ background: C.surface }} className="w-full rounded-full h-1.5 overflow-hidden">
-                <div
-                  className="h-1.5 rounded-full transition-all"
-                  style={{
-                    width: `${framework.percentage}%`,
-                    background: `linear-gradient(90deg, ${C.cyan}, ${C.green})`,
-                  }}
-                />
-              </div>
+          <div className="space-y-3 font-mono text-xs">
+            <div className="flex items-center justify-between p-2.5 rounded" style={{ background: C.surface }}>
+              <span className="text-slate-300 flex items-center gap-2">
+                <ShieldCheck size={15} className="text-emerald-400" /> Blockchain Chain Integrity
+              </span>
+              <span className={summary?.ledger_blocks.valid ? "text-emerald-400 font-bold" : "text-amber-400 font-bold"}>
+                {summary ? `${summary.ledger_blocks.blocks_verified}/${summary.ledger_blocks.count} VERIFIED` : "—"}
+              </span>
             </div>
-          ))}
+            <div className="flex items-center justify-between p-2.5 rounded" style={{ background: C.surface }}>
+              <span className="text-slate-300">Daily Revenue At Risk (Asset Sum)</span>
+              <span className="text-cyan-400 font-bold">
+                {summary ? `${summary.assets.total_daily_revenue_impact}L INR/day` : "—"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between p-2.5 rounded" style={{ background: C.surface }}>
+              <span className="text-slate-300">Mean Time To Detect (MTTD)</span>
+              <span className="text-slate-200 font-bold">
+                {summary ? formatDuration(summary.incidents.mttd_seconds) : "—"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between p-2.5 rounded" style={{ background: C.surface }}>
+              <span className="text-slate-300">Last Generated</span>
+              <span className="text-slate-400">
+                {summary?.generated_at ? new Date(summary.generated_at).toLocaleString() : "—"}
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </div>

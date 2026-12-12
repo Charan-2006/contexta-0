@@ -37,9 +37,85 @@ class DigitalTwinEngine:
         self.graph: nx.DiGraph = nx.DiGraph()
         self.asset_metadata: Dict[str, Dict[str, Any]] = {}
         self.vulnerability_data: Dict[str, List[Dict[str, Any]]] = {}
-        
+        # Where the current graph came from: "empty" | "database" | "sample" | "file" | "memory"
+        self.source: str = "empty"
+        self.hydrated_at: Optional[str] = None
+
         logger.info("Digital twin engine initialized")
-    
+
+    def clear(self) -> None:
+        """Drop all nodes, edges, metadata and vulnerabilities."""
+        self.graph = nx.DiGraph()
+        self.asset_metadata = {}
+        self.vulnerability_data = {}
+        self.source = "empty"
+        self.hydrated_at = None
+
+    def load_snapshot(
+        self,
+        nodes: List[Dict[str, Any]],
+        edges: List[Dict[str, Any]],
+        vulnerabilities: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        source: str = "database",
+    ) -> None:
+        """
+        Replace the whole graph with a snapshot (e.g. hydrated from the DB).
+
+        The new graph is built off to the side and swapped in with plain
+        attribute assignments, so concurrent readers never observe a
+        half-built graph.
+
+        Args:
+            nodes: [{"id", "type", "name", "criticality", "zone", "metadata"}]
+            edges: [{"source", "target", "type", "protocols", "weight", ...extra}]
+            vulnerabilities: {node_id: [vuln, ...]}
+            source: Label describing where the snapshot came from
+        """
+        staged = DigitalTwinEngine.__new__(DigitalTwinEngine)
+        staged.graph = nx.DiGraph()
+        staged.asset_metadata = {}
+        staged.vulnerability_data = {}
+
+        for node in nodes:
+            staged.add_asset(
+                asset_id=node["id"],
+                asset_type=node.get("type", "unknown"),
+                name=node.get("name", node["id"]),
+                criticality=node.get("criticality", "medium"),
+                zone=node.get("zone", "internal"),
+                metadata=node.get("metadata") or {},
+            )
+
+        for edge in edges:
+            if edge["source"] not in staged.graph or edge["target"] not in staged.graph:
+                continue  # dangling edge (e.g. deactivated asset)
+            extra = {k: v for k, v in edge.items() if k not in ("source", "target", "type", "protocols", "weight")}
+            staged.graph.add_edge(
+                edge["source"],
+                edge["target"],
+                type=edge.get("type", "network"),
+                protocols=edge.get("protocols") or ["tcp"],
+                weight=edge.get("weight", 1.0),
+                **extra,
+            )
+
+        for node_id, vulns in (vulnerabilities or {}).items():
+            if node_id in staged.graph and vulns:
+                staged.vulnerability_data[node_id] = list(vulns)
+
+        self.graph = staged.graph
+        self.asset_metadata = staged.asset_metadata
+        self.vulnerability_data = staged.vulnerability_data
+        self.source = source
+        self.hydrated_at = datetime.now(timezone.utc).isoformat()
+
+        logger.info(
+            "Digital twin snapshot loaded",
+            source=source,
+            nodes=self.graph.number_of_nodes(),
+            edges=self.graph.number_of_edges(),
+        )
+
     def add_asset(
         self,
         asset_id: str,
@@ -580,7 +656,8 @@ class DigitalTwinEngine:
                 for u, v, data in self.graph.edges(data=True)
             ],
             "vulnerabilities": self.vulnerability_data,
-            "stats": self.get_network_stats()
+            "stats": self.get_network_stats(),
+            "source": self.source,
         }
     
     def import_from_dict(self, data: Dict[str, Any]) -> None:
@@ -592,6 +669,7 @@ class DigitalTwinEngine:
         
         # Import nodes
         for node in data.get("nodes", []):
+            node = dict(node)  # don't mutate the caller's payload
             node_id = node.pop("id")
             self.add_asset(
                 asset_id=node_id,
@@ -613,8 +691,9 @@ class DigitalTwinEngine:
             )
         
         # Import vulnerabilities
-        self.vulnerability_data = data.get("vulnerabilities", {})
-        
+        self.vulnerability_data = dict(data.get("vulnerabilities", {}) or {})
+        self.source = "memory"
+
         logger.info(
             "Digital twin imported",
             nodes=self.graph.number_of_nodes(),
@@ -706,7 +785,9 @@ class DigitalTwinEngine:
         self.add_vulnerability("file_server", "CVE-2024-9012", 6.5, False, True)
         self.add_vulnerability("printer_1", "CVE-2024-3456", 5.0, True, False)
         self.add_vulnerability("scada_controller", "CVE-2024-7890", 9.8, True, True)
-        
+
+        self.source = "sample"
+
         logger.info(
             "Sample network initialized",
             nodes=self.graph.number_of_nodes(),

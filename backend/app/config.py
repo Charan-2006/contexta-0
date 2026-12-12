@@ -12,6 +12,11 @@ from pydantic import Field
 import json
 
 
+# Substrings that mark a secret as a placeholder that must never reach production.
+WEAK_SECRET_MARKERS = ("change-me", "secret-key", "your-", "default")
+MIN_SECRET_LENGTH = 32
+
+
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
     
@@ -75,9 +80,45 @@ class Settings(BaseSettings):
         env="CORS_ORIGINS"
     )
     
-    # Rate Limiting
+    # Rate Limiting (sliding 60s window, per client IP; Redis when reachable, else in-memory)
+    rate_limit_enabled: bool = Field(default=True, env="RATE_LIMIT_ENABLED")
     rate_limit_per_minute: int = Field(default=100, env="RATE_LIMIT_PER_MINUTE")
-    
+    # Stricter limit for login, register and agent analysis
+    rate_limit_sensitive_per_minute: int = Field(default=10, env="RATE_LIMIT_SENSITIVE_PER_MINUTE")
+
+    def validate_production_secrets(self) -> None:
+        """
+        Refuse to start in production with placeholder or short secrets.
+
+        Raises:
+            RuntimeError: if app_env is "production" and ``secret_key`` or
+                ``jwt_secret_key`` contains a placeholder marker or is shorter
+                than 32 characters. No-op in every other environment.
+        """
+        if self.app_env.lower() != "production":
+            return
+
+        problems = []
+        for name in ("secret_key", "jwt_secret_key"):
+            value = getattr(self, name) or ""
+            lowered = value.lower()
+            markers = [m for m in WEAK_SECRET_MARKERS if m in lowered]
+            if markers:
+                problems.append(f"{name.upper()} contains placeholder text {markers}")
+            if len(value) < MIN_SECRET_LENGTH:
+                problems.append(f"{name.upper()} is shorter than {MIN_SECRET_LENGTH} characters")
+
+        if problems:
+            # Never include the secret values themselves in the message.
+            raise RuntimeError(
+                "Refusing to start in production with weak secrets: " + "; ".join(problems)
+            )
+
+    @property
+    def docs_enabled(self) -> bool:
+        """Interactive API docs are disabled in production unless DEBUG is on."""
+        return not (self.app_env.lower() == "production" and not self.debug)
+
     @property
     def cors_origins_list(self) -> List[str]:
         """Parse CORS origins from JSON string to list."""

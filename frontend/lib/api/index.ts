@@ -415,8 +415,13 @@ export const authApi = {
   },
 
   logout: async (): Promise<{ message: string }> => {
+    // Send the refresh token too so the server revokes both tokens.
+    const refreshToken = apiClient.getRefreshToken();
     try {
-      return await apiClient.post<{ message: string }>("/auth/logout");
+      return await apiClient.post<{ message: string }>(
+        "/auth/logout",
+        refreshToken ? { refresh_token: refreshToken } : undefined
+      );
     } finally {
       apiClient.clearTokens();
     }
@@ -425,9 +430,10 @@ export const authApi = {
   refresh: async (refreshToken?: string): Promise<Token> => {
     const token = refreshToken || apiClient.getRefreshToken();
     if (!token) throw new Error("No refresh token available");
-    const res = await apiClient.post<Token>(
-      `/auth/refresh?refresh_token=${encodeURIComponent(token)}`
-    );
+    // Token goes in the JSON body (not the URL) so it never lands in logs/history.
+    const res = await apiClient.post<Token>("/auth/refresh", {
+      refresh_token: token,
+    });
     apiClient.setTokens(res.access_token, res.refresh_token);
     return res;
   },
@@ -674,7 +680,11 @@ export const incidentsApi = {
 
   close: async (
     id: string,
-    data?: { resolution?: string; lessons_learned?: string }
+    data?: {
+      resolution_notes?: string;
+      resolution?: string;
+      lessons_learned?: string;
+    }
   ): Promise<Incident> => {
     return apiClient.post<Incident>(`/incidents/${id}/close`, data || {});
   },
@@ -776,28 +786,152 @@ export const twinApi = {
   getGraph: async (): Promise<Record<string, unknown>> => {
     return apiClient.get<Record<string, unknown>>("/twin/export");
   },
+
+  exportTopology: async (): Promise<{
+    nodes: Array<{
+      id: string;
+      name?: string;
+      type?: string;
+      criticality?: string;
+      zone?: string;
+      [key: string]: unknown;
+    }>;
+    edges: Array<{
+      source: string;
+      target: string;
+      type?: string;
+      [key: string]: unknown;
+    }>;
+    vulnerabilities?: Record<string, unknown>;
+    stats?: Record<string, unknown>;
+    source?: string;
+  }> => {
+    return apiClient.get("/twin/export");
+  },
 };
 
+export const AGENT_TYPES = ["analyst", "intel", "forensics", "business", "response"] as const;
+export type AgentType = (typeof AGENT_TYPES)[number];
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** True for a persisted incident id (UUID) — not "demo-incident" or a free-text title. */
+export const isPersistedIncidentId = (id: string | null | undefined): id is string =>
+  typeof id === "string" && UUID_RE.test(id.trim());
+
+/** One agent's output. `confidence` is a 0-1 fraction. */
+export interface AgentResult {
+  agent_type: AgentType | string;
+  agent_name?: string | null;
+  status: "success" | "error" | string;
+  generated_by: "gemini" | "fallback" | string;
+  confidence: number;
+  summary?: string | null;
+  recommendations: unknown[];
+  analysis: Record<string, unknown>;
+}
+
+export interface ConsensusFinding {
+  source: string;
+  finding: string;
+  confidence: number;
+}
+
+export interface ConsensusRecommendation {
+  priority: number;
+  recommendation: string;
+  source: string;
+  category: string;
+}
+
+/** Orchestrator consensus. `confidence_score` is 0-1. */
+export interface ConsensusReport {
+  consensus_severity: string;
+  threat_level: string;
+  confidence_score: number;
+  confidence_percent: number;
+  agents_reporting: number;
+  total_agents: number;
+  executive_summary: string;
+  key_findings: ConsensusFinding[];
+  prioritized_recommendations: ConsensusRecommendation[];
+  immediate_actions: string[];
+  escalation_required: boolean;
+  agent_agreement?: { level: string; score: number; agents_reporting: number; total_agents: number };
+}
+
+export interface AgentAnalysisResponse {
+  incident_id: string;
+  analysis_run_id?: string;
+  analysis_timestamp?: string;
+  analysis_duration_seconds?: number;
+  generated_by: "gemini" | "fallback" | "mixed" | string;
+  agent_results: Record<string, AgentResult>;
+  analyses: Array<{
+    agent_type: string;
+    agent_name?: string | null;
+    status: string;
+    confidence_score: number; // 0-1
+    recommendations: string[];
+    summary?: string;
+    generated_by: string;
+  }>;
+  consensus_report: ConsensusReport | null;
+  persisted?: boolean;
+  errors?: Array<{ agent: string; error: string }> | null;
+}
+
+export interface PersistedAnalysisRun {
+  run_id: string | null;
+  created_at: string | null;
+  generated_by: string | null;
+  analysis_duration_seconds?: number | null;
+  consensus_report: ConsensusReport | null;
+  agent_results: Record<string, AgentResult>;
+}
+
+export interface PersistedAnalysesResponse {
+  incident_id: string;
+  total_runs: number;
+  total_records: number;
+  latest: PersistedAnalysisRun | null;
+  runs: PersistedAnalysisRun[];
+}
+
+export interface DemoDiscussionResponse {
+  status: string;
+  incident_id: "demo";
+  discussion: Array<{ agent: string; message: string; timestamp: string }>;
+  generated_by: string;
+}
+
 export const agentsApi = {
+  /** Run the real 5-agent orchestrator on a persisted incident (result is stored server-side). */
   analyze: async (
     incidentId: string,
-    agents: string[] = ["analyst", "intel", "forensics", "business", "response"]
-  ): Promise<{
-    incident_id: string;
-    analyses: Array<{
-      agent_type: string;
-      analysis_result: Record<string, unknown>;
-      confidence_score: number;
-      recommendations: string[];
-    }>;
-    consensus_report?: string | null;
-    total_processing_time: number;
-  }> => {
-    return apiClient.post(`/agents/analyze/${incidentId}`, {
-      incident_id: incidentId,
-      agents,
-      generate_consensus: true,
-    });
+    agents?: string[]
+  ): Promise<AgentAnalysisResponse> => {
+    const query = new URLSearchParams();
+    // Omit `agents` for the full 5-agent run; pass a subset for a targeted run.
+    (agents || []).forEach((a) => query.append("agents", a));
+    const qs = query.toString();
+    return apiClient.post<AgentAnalysisResponse>(
+      `/agents/analyze/${encodeURIComponent(incidentId)}${qs ? `?${qs}` : ""}`
+    );
+  },
+
+  /** Persisted analysis runs for an incident, newest first. */
+  getAnalyses: async (incidentId: string, limit = 5): Promise<PersistedAnalysesResponse> => {
+    return apiClient.get<PersistedAnalysesResponse>(
+      `/agents/analyses/${encodeURIComponent(incidentId)}?limit=${limit}`
+    );
+  },
+
+  /** Scripted demo discussion — only for when there is no persisted incident. */
+  analyzeDemo: async (riskTitle: string): Promise<DemoDiscussionResponse> => {
+    const query = new URLSearchParams({ risk_title: riskTitle });
+    AGENT_TYPES.forEach((a) => query.append("agents", a));
+    return apiClient.post<DemoDiscussionResponse>(`/agents/analyze/demo?${query.toString()}`);
   },
 
   getStatus: async (): Promise<Record<string, unknown>> => {
@@ -852,5 +986,127 @@ export const ledgerApi = {
     return apiClient.get<LedgerBlock[]>(
       `/ledger/audit-trail?subject=${encodeURIComponent(subject)}`
     );
+  },
+};
+
+export interface SecurityLogItem {
+  id: string;
+  source: string;
+  category: string;
+  severity: string;
+  message: string;
+  source_ip?: string | null;
+  destination_ip?: string | null;
+  username?: string | null;
+  asset_id?: string | null;
+  is_correlated?: string;
+  created_at: string;
+}
+
+export interface LogStats {
+  total: number;
+  by_severity: Record<string, number>;
+  by_source: Record<string, number>;
+  recent_24h: number;
+}
+
+export const logsApi = {
+  ingest: async (
+    payload: Record<string, unknown> | { logs: Array<Record<string, unknown>> }
+  ): Promise<{ ingested: number; ids: string[]; correlated_assets: number }> => {
+    return apiClient.post("/logs/ingest", payload);
+  },
+
+  list: async (params?: {
+    limit?: number;
+    offset?: number;
+    severity?: string;
+    source?: string;
+    asset_id?: string;
+    search?: string;
+  }): Promise<{
+    items: SecurityLogItem[];
+    total: number;
+    limit: number;
+    offset: number;
+  }> => {
+    const query = new URLSearchParams();
+    if (params?.limit) query.append("limit", String(params.limit));
+    if (params?.offset) query.append("offset", String(params.offset));
+    if (params?.severity) query.append("severity", params.severity);
+    if (params?.source) query.append("source", params.source);
+    if (params?.asset_id) query.append("asset_id", params.asset_id);
+    if (params?.search) query.append("search", params.search);
+    const qs = query.toString();
+    return apiClient.get(`/logs${qs ? `?${qs}` : ""}`);
+  },
+
+  stats: async (): Promise<LogStats> => {
+    return apiClient.get<LogStats>("/logs/stats");
+  },
+};
+
+export interface ReportSummary {
+  generated_at: string;
+  incidents: {
+    total: number;
+    open: number;
+    resolved: number;
+    by_severity: Record<string, number>;
+    mttd_seconds: number | null;
+    mttr_seconds: number | null;
+  };
+  risks: {
+    total: number;
+    by_severity: Record<string, number>;
+    average_bwvs: number;
+  };
+  assets: {
+    total: number;
+    by_criticality: Record<string, number>;
+    total_daily_revenue_impact: number;
+  };
+  security_logs: {
+    total: number;
+    by_severity: Record<string, number>;
+  };
+  ledger_blocks: {
+    count: number;
+    valid: boolean;
+    blocks_verified: number;
+  };
+}
+
+export const reportsApi = {
+  summary: async (): Promise<ReportSummary> => {
+    return apiClient.get<ReportSummary>("/reports/summary");
+  },
+
+  export: async (format: "json" | "csv" = "json"): Promise<Blob> => {
+    const data = await apiClient.get<unknown>(`/reports/export?format=${format}`);
+    const content =
+      typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    return new Blob([content], {
+      type: format === "csv" ? "text/csv;charset=utf-8;" : "application/json",
+    });
+  },
+};
+
+export interface PlatformSettingsPayload {
+  settings: Record<string, unknown>;
+  persisted_keys: number;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export const settingsApi = {
+  get: async (): Promise<PlatformSettingsPayload> => {
+    return apiClient.get<PlatformSettingsPayload>("/settings");
+  },
+
+  update: async (
+    settings: Record<string, unknown>
+  ): Promise<PlatformSettingsPayload> => {
+    return apiClient.put<PlatformSettingsPayload>("/settings", { settings });
   },
 };

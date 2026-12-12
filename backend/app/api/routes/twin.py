@@ -7,14 +7,44 @@ Provides endpoints for digital twin simulation and attack path analysis.
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Body
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
-from app.twin.engine import get_twin_engine
-from app.auth.jwt import get_current_user_optional, TokenData
+from app.database import get_db
+from app.twin.engine import DigitalTwinEngine, get_twin_engine
+from app.auth.jwt import get_current_active_user, get_current_user_optional, TokenData
+from app.services.topology_service import TopologyService
+
+
+async def get_hydrated_twin(db: AsyncSession = Depends(get_db)) -> DigitalTwinEngine:
+    """
+    The twin engine singleton, rehydrated from the database if its graph is empty
+    (cold start, or after a restart). Falls back to the sample network only when
+    the database has no assets.
+    """
+    twin = get_twin_engine()
+    if twin.graph.number_of_nodes() == 0:
+        await TopologyService(db).hydrate(twin)
+    return twin
+
+
+async def _rehydrate_after_write(db: AsyncSession) -> DigitalTwinEngine:
+    """Reload the in-memory graph from the DB so it mirrors what was just persisted."""
+    twin = get_twin_engine()
+    await TopologyService(db).hydrate(twin, generate_default_edges=False)
+    return twin
 
 
 class SimulateAttackRequest(BaseModel):
     compromised_node: str
+
+
+class SimulateScenarioRequest(BaseModel):
+    """JSON body supported by POST /api/twin/simulate."""
+    attack_type: Optional[str] = None
+    entry_point: Optional[str] = None
+    target: Optional[str] = None
+    target_asset_id: Optional[str] = None
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -22,51 +52,49 @@ router = APIRouter()
 
 @router.get("/stats")
 async def get_twin_stats(
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Get digital twin network statistics.
     """
-    twin = get_twin_engine()
-    
-    # Initialize sample network if empty
-    if twin.graph.number_of_nodes() == 0:
-        twin.initialize_sample_network()
-    
-    return twin.get_network_stats()
+    return {**twin.get_network_stats(), "source": twin.source}
 
 
 @router.get("/export")
 async def export_twin(
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Export the digital twin graph data.
     """
-    twin = get_twin_engine()
-    
     return twin.export_to_dict()
 
 
 @router.post("/import")
 async def import_twin(
     data: Dict[str, Any] = Body(...),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: TokenData = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
-    Import digital twin graph data.
+    Import digital twin graph data and persist it.
+
+    Every node is upserted as an asset and ``topology_edges`` is replaced by the
+    imported edges. Inventory assets absent from the payload are not deleted.
     """
-    twin = get_twin_engine()
-    
-    twin.import_from_dict(data)
-    
+    counts = await TopologyService(db).import_snapshot(data)
+    twin = await _rehydrate_after_write(db)
+
     logger.info(
         "Digital twin imported",
         user_id=current_user.user_id,
-        nodes=twin.graph.number_of_nodes()
+        nodes=twin.graph.number_of_nodes(),
+        persisted=counts,
     )
-    
-    return {"message": "Digital twin imported", "stats": twin.get_network_stats()}
+
+    return {"message": "Digital twin imported", "persisted": counts, "stats": twin.get_network_stats()}
 
 
 @router.post("/assets")
@@ -77,23 +105,23 @@ async def add_asset_to_twin(
     criticality: str = "medium",
     zone: str = "internal",
     metadata: Optional[Dict[str, Any]] = None,
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: TokenData = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
-    Add an asset to the digital twin.
+    Add (or update) an asset in the digital twin and persist it to ``assets``.
     """
-    twin = get_twin_engine()
-    
-    twin.add_asset(
-        asset_id=asset_id,
+    asset = await TopologyService(db).upsert_asset(
+        node_id=asset_id,
         asset_type=asset_type,
         name=name,
         criticality=criticality,
         zone=zone,
-        metadata=metadata
+        metadata=metadata,
     )
-    
-    return {"message": "Asset added", "asset_id": asset_id}
+    await _rehydrate_after_write(db)
+
+    return {"message": "Asset added", "asset_id": asset_id, "db_asset_id": str(asset.id)}
 
 
 @router.post("/connections")
@@ -101,24 +129,40 @@ async def add_connection(
     source_id: str,
     target_id: str,
     connection_type: str = "network",
-    protocols: Optional[List[str]] = None,
+    protocols: Optional[List[str]] = Query(None),
     bidirectional: bool = False,
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    weight: float = Query(1.0, ge=0.0),
+    port: Optional[int] = Query(None, ge=0, le=65535),
+    current_user: TokenData = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
-    Add a connection between assets.
+    Add a connection between two persisted assets and save it to ``topology_edges``.
+
+    Both endpoints must already be persisted (via POST /api/twin/assets, import,
+    or the asset inventory); otherwise 404.
     """
-    twin = get_twin_engine()
-    
-    twin.add_connection(
-        source_id=source_id,
-        target_id=target_id,
-        connection_type=connection_type,
-        protocols=protocols or ["tcp"],
-        bidirectional=bidirectional
-    )
-    
-    return {"message": "Connection added", "source": source_id, "target": target_id}
+    try:
+        edges = await TopologyService(db).upsert_edge(
+            source_node_id=source_id,
+            target_node_id=target_id,
+            connection_type=connection_type,
+            protocols=protocols or ["tcp"],
+            weight=weight,
+            port=port,
+            bidirectional=bidirectional,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+    await _rehydrate_after_write(db)
+
+    return {
+        "message": "Connection added",
+        "source": source_id,
+        "target": target_id,
+        "edge_ids": [str(e.id) for e in edges],
+    }
 
 
 @router.post("/vulnerabilities")
@@ -128,22 +172,28 @@ async def add_vulnerability(
     cvss_score: float,
     exploitable: bool = False,
     network_exploitable: bool = False,
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: TokenData = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Add a vulnerability to an asset in the digital twin.
+
+    Persisted on the asset when the node is backed by the database; otherwise
+    (e.g. the in-memory sample network) it is kept in memory only.
     """
-    twin = get_twin_engine()
-    
-    twin.add_vulnerability(
-        asset_id=asset_id,
-        cve_id=cve_id,
-        cvss_score=cvss_score,
-        exploitable=exploitable,
-        network_exploitable=network_exploitable
-    )
-    
-    return {"message": "Vulnerability added", "asset_id": asset_id, "cve_id": cve_id}
+    vulnerability = {
+        "cve_id": cve_id,
+        "cvss_score": cvss_score,
+        "exploitable": exploitable,
+        "network_exploitable": network_exploitable,
+    }
+    persisted = await TopologyService(db).add_vulnerability(asset_id, vulnerability)
+    if persisted:
+        await _rehydrate_after_write(db)
+    else:
+        get_twin_engine().add_vulnerability(asset_id=asset_id, **vulnerability)
+
+    return {"message": "Vulnerability added", "asset_id": asset_id, "cve_id": cve_id, "persisted": persisted}
 
 
 @router.get("/attack-paths/bfs")
@@ -151,16 +201,15 @@ async def find_attack_paths_bfs(
     start_id: str,
     target_id: str,
     max_depth: int = Query(10, ge=1, le=20),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Find attack paths using Breadth-First Search.
-    
+
     BFS finds the shortest paths first, useful for identifying
     the quickest routes an attacker might take.
     """
-    twin = get_twin_engine()
-    
     paths = twin.find_attack_paths_bfs(
         start_id=start_id,
         target_id=target_id,
@@ -188,16 +237,15 @@ async def find_attack_paths_dfs(
     start_id: str,
     target_id: str,
     max_depth: int = Query(10, ge=1, le=20),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Find attack paths using Depth-First Search.
-    
+
     DFS explores all possible paths, useful for comprehensive
     attack surface analysis.
     """
-    twin = get_twin_engine()
-    
     paths = twin.find_attack_paths_dfs(
         start_id=start_id,
         target_id=target_id,
@@ -225,16 +273,15 @@ async def simulate_lateral_movement(
     initial_compromise: str,
     time_steps: int = Query(10, ge=1, le=100),
     propagation_probability: float = Query(0.3, ge=0.0, le=1.0),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: TokenData = Depends(get_current_active_user),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Simulate lateral movement from an initial compromise.
-    
+
     Uses a probabilistic model to simulate how an attacker
     might spread through the network over time.
     """
-    twin = get_twin_engine()
-    
     result = twin.simulate_lateral_movement(
         initial_compromise=initial_compromise,
         time_steps=time_steps,
@@ -254,16 +301,15 @@ async def simulate_lateral_movement(
 async def calculate_blast_radius(
     asset_id: str,
     max_hops: int = Query(3, ge=1, le=10),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Calculate the blast radius of a compromised asset.
-    
+
     Shows all assets that could be impacted within a certain
     number of network hops.
     """
-    twin = get_twin_engine()
-    
     result = twin.calculate_blast_radius(
         asset_id=asset_id,
         max_hops=max_hops
@@ -274,16 +320,15 @@ async def calculate_blast_radius(
 
 @router.get("/critical-paths")
 async def find_critical_paths(
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Find paths that lead to critical assets.
-    
+
     Identifies attack paths from external-facing assets to
     critical internal systems.
     """
-    twin = get_twin_engine()
-    
     paths = twin.find_critical_paths()
     
     return {
@@ -294,10 +339,12 @@ async def find_critical_paths(
 
 @router.post("/simulate")
 async def run_attack_simulation(
-    attack_type: str = Query(..., description="Type of attack: ransomware, apt, insider, ddos"),
-    entry_point: str = Query(..., description="Initial entry point asset ID"),
+    attack_type: Optional[str] = Query(None, description="Type of attack: ransomware, apt, insider, ddos"),
+    entry_point: Optional[str] = Query(None, description="Initial entry point asset ID"),
     target: Optional[str] = Query(None, description="Target asset ID (optional)"),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    body: Optional[SimulateScenarioRequest] = Body(None),
+    current_user: TokenData = Depends(get_current_active_user),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Run a comprehensive attack simulation.
@@ -308,15 +355,23 @@ async def run_attack_simulation(
     """
     import uuid
     from collections import deque
-    
-    twin = get_twin_engine()
-    
-    # Initialize with sample network if empty
-    if twin.graph.number_of_nodes() == 0:
-        twin.initialize_sample_network()
-    
+
+    resolved_attack_type = attack_type or (body.attack_type if body else None)
+    resolved_entry_point = entry_point or (body.entry_point if body else None)
+    resolved_target = target or (
+        (body.target_asset_id or body.target) if body else None
+    )
+
+    if not resolved_attack_type or not resolved_entry_point:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="attack_type and entry_point are required"
+        )
+
     # Normalize attack type
-    attack_type = attack_type.lower()
+    attack_type = resolved_attack_type.lower()
+    entry_point = resolved_entry_point
+    target = resolved_target
     
     # Get network stats for context
     stats = twin.get_network_stats()
@@ -607,27 +662,15 @@ def get_attack_recommendations(attack_type: str) -> List[str]:
 @router.post("/simulate-attack")
 async def simulate_attack(
     request: SimulateAttackRequest,
-    current_user: Optional[TokenData] = Depends(get_current_user_optional)
+    current_user: TokenData = Depends(get_current_active_user),
+    twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
     Simulate an attack from a compromised node.
 
-    Loads the network topology and returns all reachable
-    shortest paths from the compromised node.
+    Uses the persisted topology (or, if the DB has no assets, data/network_topology.json
+    or the sample network) and returns all reachable shortest paths from the node.
     """
-    twin = get_twin_engine()
-
-    # Load topology from file if graph is empty or node not found
-    if twin.graph.number_of_nodes() == 0 or request.compromised_node not in twin.graph:
-        import os
-        # routes/twin.py -> routes -> api -> app -> backend
-        backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-        topo_path = os.path.join(backend_dir, "data", "network_topology.json")
-        if os.path.isfile(topo_path):
-            twin.load_topology(topo_path)
-        elif twin.graph.number_of_nodes() == 0:
-            twin.initialize_sample_network()
-
     if request.compromised_node not in twin.graph:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

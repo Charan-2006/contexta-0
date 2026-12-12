@@ -45,6 +45,9 @@ from app.services.asset_service import AssetService
 from app.services.seeder import DatabaseSeeder
 from app.twin.engine import get_twin_engine
 from app.ledger.chain import get_ledger, LedgerEventTypes
+from app.auth.jwt import create_tokens_for_user
+from app.auth.password import hash_password
+from app.models.user import User, UserRole
 
 
 class SmokeTestRunner:
@@ -52,6 +55,9 @@ class SmokeTestRunner:
         self.results = []
         self.token = None
         self.headers = {}
+        self.admin_headers = {}
+        self.admin_user_id = None
+        self.admin_email = None
         self.created_asset_id = None
         self.created_incident_id = None
         self.playbook_id = None
@@ -76,7 +82,20 @@ class SmokeTestRunner:
             seeder = DatabaseSeeder(db)
             await seeder.seed_assets()
             await seeder._create_fallback_cves()
+
+            # Real admin user for /api/admin/* (tokens must map to an active DB user)
+            admin_user = User(
+                email=f"smoke-admin-{uuid4().hex[:6]}@contexta.io",
+                username=f"smoke_admin_{uuid4().hex[:6]}",
+                hashed_password=hash_password(uuid4().hex),
+                full_name="Smoke Test Admin",
+                role=UserRole.ADMIN,
+                is_active=True,
+            )
+            db.add(admin_user)
             await db.commit()
+            self.admin_user_id = str(admin_user.id)
+            self.admin_email = admin_user.email
 
         # Initialize twin network
         twin = get_twin_engine()
@@ -116,6 +135,12 @@ class SmokeTestRunner:
             if login_ok:
                 self.token = login_resp.json()["access_token"]
                 self.headers = {"Authorization": f"Bearer {self.token}"}
+                admin_tokens = create_tokens_for_user(
+                    user_id=self.admin_user_id,
+                    email=self.admin_email,
+                    role="admin",
+                )
+                self.admin_headers = {"Authorization": f"Bearer {admin_tokens.access_token}"}
                 self.record("Login User (POST /api/auth/login)", True, f"Token received")
             else:
                 self.record("Login User (POST /api/auth/login)", False, f"Status {login_resp.status_code}")
@@ -248,7 +273,12 @@ class SmokeTestRunner:
                 get_endpoints.append(f"/api/playbooks/{self.playbook_id}")
 
             for endpoint in get_endpoints:
-                resp = await client.get(endpoint, headers=self.headers)
+                req_headers = (
+                    self.admin_headers
+                    if endpoint.startswith("/api/admin/")
+                    else self.headers
+                )
+                resp = await client.get(endpoint, headers=req_headers)
                 ok = resp.status_code in (200, 201)
                 self.record(f"GET {endpoint}", ok, f"Status {resp.status_code}")
 

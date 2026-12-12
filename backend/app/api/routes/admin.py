@@ -15,12 +15,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 import structlog
 
+from app.auth.jwt import require_role
+from app.config import settings
 from app.database import get_db
+from app.models.user import UserRole
 from app.services.seeder import DatabaseSeeder, run_startup_seed
 
 logger = structlog.get_logger()
 
-router = APIRouter(tags=["admin"])
+# Every admin endpoint requires an authenticated ADMIN (401 if no/invalid token, 403 otherwise).
+router = APIRouter(
+    tags=["admin"],
+    dependencies=[Depends(require_role([UserRole.ADMIN]))],
+)
 
 
 class SeedRequest(BaseModel):
@@ -74,6 +81,12 @@ async def reseed_database(
     Returns:
         Summary of seeding operation
     """
+    if settings.app_env.lower() == "production":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Reseeding is disabled in production"
+        )
+
     logger.info(
         "Reseed requested",
         force=request.force_reseed,
@@ -174,8 +187,7 @@ async def clear_cache() -> Dict[str, str]:
     redis_cleared = False
     try:
         import redis.asyncio as aioredis
-        from app.config import settings
-        r = aioredis.from_url(settings.redis_url, socket_connect_timeout=2)
+        r =aioredis.from_url(settings.redis_url, socket_connect_timeout=2)
         await r.flushdb()
         await r.aclose()
         redis_cleared = True

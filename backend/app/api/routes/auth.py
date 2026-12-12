@@ -6,8 +6,9 @@ Handles user authentication, registration, and token management.
 
 from typing import Optional
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 import structlog
@@ -22,10 +23,12 @@ from app.auth.jwt import (
     Token,
     create_tokens_for_user,
     get_current_active_user,
+    revoke_token,
     TokenData,
 )
 from app.auth.password import hash_password, verify_password
-from app.ledger.chain import get_ledger, LedgerEventTypes
+from app.ledger.chain import LedgerEventTypes
+from app.services.ledger_service import LedgerService  # persistent audit ledger
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -73,20 +76,23 @@ async def register_user(
     )
     
     db.add(user)
-    await db.commit()
-    await db.refresh(user)
-    
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.ACCESS_GRANTED,
+    await db.flush()
+
+    # Log to the persistent ledger in the same transaction as the new user
+    await LedgerService(db).append_block(
+        action_type=LedgerEventTypes.ACCESS_GRANTED,
+        actor="system",
+        resource_type="user",
+        resource_id=str(user.id),
         data={
             "user_id": str(user.id),
             "email": user.email,
             "action": "user_registered"
         },
-        actor="system"
     )
+
+    await db.commit()
+    await db.refresh(user)
     
     logger.info("User registered", user_id=str(user.id), email=user.email)
     
@@ -128,15 +134,16 @@ async def login(
         role=user.role.value
     )
     
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.USER_LOGIN,
+    # Log to the persistent ledger
+    await LedgerService(db).append_block(
+        action_type=LedgerEventTypes.USER_LOGIN,
+        actor=str(user.id),
+        resource_type="user",
+        resource_id=str(user.id),
         data={
             "user_id": str(user.id),
             "email": user.email
         },
-        actor=str(user.id)
     )
     
     logger.info("User logged in", user_id=str(user.id), email=user.email)
@@ -144,16 +151,35 @@ async def login(
     return tokens
 
 
+class RefreshRequest(BaseModel):
+    """JSON body for token refresh (and optional refresh token on logout)."""
+    refresh_token: Optional[str] = None
+
+
 @router.post("/refresh", response_model=Token)
-async def refresh_token(
-    refresh_token: str,
+async def refresh_tokens(
+    body: Optional[RefreshRequest] = Body(None),
+    refresh_token: Optional[str] = Query(
+        None, description="Deprecated: send {\"refresh_token\": ...} in the JSON body instead"
+    ),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Refresh access token using a valid refresh token.
+    Exchange a valid refresh token for a new access/refresh token pair.
+
+    The refresh token is read from the JSON body ``{"refresh_token": "..."}``;
+    the ``?refresh_token=`` query parameter is still accepted for older clients.
+    The presented refresh token is revoked (rotation), so it can't be reused.
     """
-    # Verify refresh token
-    token_data = verify_token(refresh_token, token_type="refresh")
+    presented = (body.refresh_token if body else None) or refresh_token
+    if not presented:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="refresh_token is required"
+        )
+
+    # Verify refresh token (signature, expiry, type, revocation)
+    token_data = verify_token(presented, token_type="refresh")
     
     # Verify user still exists and is active
     try:
@@ -174,15 +200,16 @@ async def refresh_token(
             detail="User not found or inactive"
         )
     
-    # Create new tokens
+    # Create new tokens, then retire the presented refresh token (rotation)
     tokens = create_tokens_for_user(
         user_id=str(user.id),
         email=user.email,
         role=user.role.value
     )
-    
+    revoke_token(token_data)
+
     logger.debug("Token refreshed", user_id=str(user.id))
-    
+
     return tokens
 
 
@@ -217,25 +244,44 @@ async def get_current_user_info(
 
 @router.post("/logout")
 async def logout(
-    current_user: TokenData = Depends(get_current_active_user)
+    body: Optional[RefreshRequest] = Body(None),
+    current_user: TokenData = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db)
 ):
     """
-    Logout current user.
-    
-    Note: In a production system, you would add the token to a blacklist
-    or use short-lived tokens with a refresh token rotation strategy.
+    Log out: revoke the current access token and, if sent as
+    ``{"refresh_token": "..."}``, that refresh token too (only if it is valid and
+    belongs to the same user). The logout is recorded in the audit ledger.
     """
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.USER_LOGOUT,
+    revoke_token(current_user)
+
+    refresh_revoked = False
+    if body and body.refresh_token:
+        try:
+            refresh_data = verify_token(body.refresh_token, token_type="refresh")
+        except HTTPException:
+            refresh_data = None  # already invalid/expired/revoked: nothing to do
+        if refresh_data and refresh_data.user_id == current_user.user_id:
+            revoke_token(refresh_data)
+            refresh_revoked = True
+
+    # Log to the persistent ledger
+    await LedgerService(db).append_block(
+        action_type=LedgerEventTypes.USER_LOGOUT,
+        actor=current_user.user_id,
+        resource_type="user",
+        resource_id=current_user.user_id,
         data={
             "user_id": current_user.user_id,
-            "email": current_user.email
+            "email": current_user.email,
+            "refresh_token_revoked": refresh_revoked,
         },
-        actor=current_user.user_id
     )
-    
-    logger.info("User logged out", user_id=current_user.user_id)
-    
-    return {"message": "Successfully logged out"}
+
+    logger.info("User logged out", user_id=current_user.user_id, refresh_revoked=refresh_revoked)
+
+    return {
+        "message": "Successfully logged out",
+        "access_token_revoked": True,
+        "refresh_token_revoked": refresh_revoked,
+    }

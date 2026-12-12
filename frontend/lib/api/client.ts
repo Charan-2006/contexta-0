@@ -230,12 +230,11 @@ export class ApiClient {
     this.isRefreshing = true;
     this.refreshPromise = (async () => {
       try {
-        const refreshUrl = `${this.baseUrl}/auth/refresh?refresh_token=${encodeURIComponent(
-          refreshToken
-        )}`;
-        const res = await fetch(refreshUrl, {
+        // Token goes in the JSON body (not the URL) so it never lands in logs/history.
+        const res = await fetch(`${this.baseUrl}/auth/refresh`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: refreshToken }),
         });
 
         if (!res.ok) {

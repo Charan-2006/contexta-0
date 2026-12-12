@@ -4,8 +4,9 @@ Contexta Backend - Playbook Routes
 Provides endpoints for playbook management and execution.
 """
 
-from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Body, Depends, HTTPException, status, Query
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -13,10 +14,18 @@ from app.database import get_db
 from app.schemas.playbook import PlaybookCreate, PlaybookResponse, PlaybookExecutionResponse
 from app.services.playbook_service import PlaybookService
 from app.auth.jwt import get_current_active_user, TokenData
-from app.ledger.chain import get_ledger, LedgerEventTypes
 
 logger = structlog.get_logger()
 router = APIRouter()
+
+
+class PlaybookExecuteBody(BaseModel):
+    """Flexible JSON body for executing a playbook with or without an incident ID."""
+    model_config = ConfigDict(extra="allow")
+
+    playbook_id: Optional[str] = None
+    incident_id: Optional[str] = None
+    parameters: Optional[Dict[str, Any]] = None
 
 
 @router.get("/", response_model=List[PlaybookResponse])
@@ -91,18 +100,26 @@ async def create_playbook(
 @router.post("/{playbook_id}/execute", response_model=PlaybookExecutionResponse)
 async def execute_playbook(
     playbook_id: str,
-    incident_id: str,
-    parameters: Optional[dict] = None,
+    incident_id: Optional[str] = Query(None, description="Optional incident ID to run the playbook against"),
+    body: Optional[PlaybookExecuteBody] = Body(None),
     current_user: TokenData = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Execute a playbook for a specific incident.
+    Execute a playbook for an incident or as a standalone response action.
     
     - **playbook_id**: ID of the playbook to execute
-    - **incident_id**: ID of the incident to run the playbook against
+    - **incident_id**: Optional ID of the incident to run the playbook against
     - **parameters**: Optional parameters for the playbook
     """
+    resolved_incident_id = incident_id or (body.incident_id if body else None)
+    resolved_params: Dict[str, Any] = {}
+    if body:
+        if body.parameters:
+            resolved_params.update(body.parameters)
+        if body.model_extra:
+            resolved_params.update(body.model_extra)
+
     playbook_service = PlaybookService(db)
     
     # Verify playbook exists
@@ -116,28 +133,17 @@ async def execute_playbook(
     # Execute playbook
     execution = await playbook_service.execute_playbook(
         playbook_id=playbook_id,
-        incident_id=incident_id,
-        parameters=parameters or {},
+        incident_id=resolved_incident_id,
+        parameters=resolved_params,
         executed_by=current_user.user_id
     )
     
-    # Log to ledger
-    ledger = get_ledger()
-    ledger.add_block(
-        event_type=LedgerEventTypes.PLAYBOOK_TRIGGERED,
-        data={
-            "playbook_id": playbook_id,
-            "playbook_name": playbook.name,
-            "incident_id": incident_id,
-            "execution_id": str(execution.id)
-        },
-        actor=current_user.user_id
-    )
-    
+    # Ledger: PlaybookService.execute_playbook records "playbook_executed" to ledger_blocks.
+
     logger.info(
         "Playbook execution started",
         playbook_id=playbook_id,
-        incident_id=incident_id,
+        incident_id=resolved_incident_id,
         user_id=current_user.user_id
     )
     

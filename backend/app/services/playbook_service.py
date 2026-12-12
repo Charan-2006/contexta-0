@@ -332,6 +332,55 @@ class PlaybookService:
         )
         return result.scalar_one_or_none()
 
+    async def cancel_execution(
+        self,
+        execution_id: Any,
+        cancelled_by: Any = None
+    ) -> Optional[PlaybookExecution]:
+        """
+        Cancel a pending or running playbook execution.
+
+        Args:
+            execution_id: Execution ID string or UUID
+            cancelled_by: ID of the user cancelling (audit logging)
+
+        Returns:
+            The cancelled PlaybookExecution, or None if it does not exist
+            or has already reached a terminal state (completed/failed/cancelled).
+        """
+        execution = await self.get_execution(execution_id)
+        if not execution:
+            return None
+
+        if execution.status not in (PlaybookStatus.PENDING, PlaybookStatus.RUNNING):
+            return None
+
+        execution.status = PlaybookStatus.CANCELLED
+        execution.completed_at = datetime.utcnow()
+        execution.error_message = (
+            f"Cancelled by {cancelled_by}" if cancelled_by else "Cancelled"
+        )
+        await self.db.flush()
+
+        await LedgerService(self.db).append_block(
+            action_type="playbook_cancelled",
+            actor=str(cancelled_by) if cancelled_by else "system",
+            resource_type="playbook_execution",
+            resource_id=str(execution.id),
+            data={
+                "execution_id": str(execution.id),
+                "playbook_id": str(execution.playbook_id),
+                "incident_id": str(execution.incident_id) if execution.incident_id else None,
+            },
+        )
+
+        logger.info(
+            "Playbook execution cancelled",
+            execution_id=str(execution.id),
+            cancelled_by=str(cancelled_by) if cancelled_by else None
+        )
+        return execution
+
     async def get_playbook_executions(
         self,
         playbook_id: Any,

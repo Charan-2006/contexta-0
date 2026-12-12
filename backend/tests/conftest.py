@@ -2,6 +2,23 @@
 Pytest configuration and fixtures.
 """
 
+import os
+import tempfile
+
+# Point the app at an isolated, throwaway SQLite DB *before* any `app` module is
+# imported, so no test can ever touch the developer database (backend/contexta.db).
+# Process env vars take precedence over backend/.env in pydantic-settings.
+_TEST_DB_DIR = tempfile.mkdtemp(prefix="contexta_test_")
+TEST_DB_PATH = os.path.join(_TEST_DB_DIR, "test.db").replace("\\", "/")
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB_PATH}"
+os.environ["DATABASE_SYNC_URL"] = f"sqlite:///{TEST_DB_PATH}"
+# The whole suite shares one client address; rate limiting is switched on
+# explicitly by the tests that exercise it (see test_p0_hardening.py).
+os.environ["RATE_LIMIT_ENABLED"] = "false"
+# Hermetic: never touch a developer's real Redis. Point at a closed port so the
+# in-memory fallbacks are used, unless a test Redis is explicitly provided.
+os.environ["REDIS_URL"] = os.environ.get("CONTEXTA_TEST_REDIS_URL", "redis://127.0.0.1:1/0")
+
 import pytest
 import asyncio
 from typing import Generator, AsyncGenerator

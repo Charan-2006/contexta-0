@@ -145,38 +145,71 @@ async def collect_cves_job() -> None:
 
 
 async def recalculate_risks_job() -> None:
-    """Background job to recalculate risk scores."""
+    """Background job to recalculate BWVS and dynamic priority scores across active risks."""
     logger.info("Starting risk recalculation job")
-    
+
     try:
-        from app.services.risk_service import RiskService
+        from sqlalchemy import select
         from app.database import AsyncSessionLocal
-        
+        from app.models.risk import Risk, RiskStatus
+        from app.services.risk_service import RiskService
+
         async with AsyncSessionLocal() as session:
             risk_service = RiskService(session)
-            # Recalculate all active risks
-            # This would typically update freshness scores and re-rank
-            logger.info("Risk recalculation complete")
-            
+            result = await session.execute(
+                select(Risk).where(Risk.status != RiskStatus.RESOLVED)
+            )
+            risks = list(result.scalars().all())
+
+            for risk in risks:
+                await risk_service.calculate_bwvs(risk)
+                await risk_service.calculate_priority_score(risk)
+
+            if risks:
+                await risk_service.update_top_10()
+
+            await session.commit()
+            logger.info("Risk recalculation complete", risks_updated=len(risks))
+
     except Exception as e:
         logger.error("Risk recalculation job failed", error=str(e))
+        raise
 
 
 async def generate_logs_job() -> None:
-    """Background job to generate demo SIEM logs."""
+    """Background job to generate and persist demo SIEM logs in development mode."""
+    if settings.app_env.lower() != "development":
+        logger.info(
+            "Skipping demo log generation outside development mode",
+            app_env=settings.app_env,
+        )
+        return
+
     logger.info("Starting log generation job")
-    
+
     try:
-        from app.ingestion.log_generator import SIEMLogGenerator
-        
-        generator = SIEMLogGenerator()
-        
-        # Generate a small batch of logs
-        batch = await generator.generate_batch(batch_size=10)
-        logger.info("Log generation complete", logs_generated=len(batch))
-        
+        from sqlalchemy import select
+        from app.database import AsyncSessionLocal
+        from app.ingestion.log_generator import FakeLogGenerator
+        from app.models.asset import Asset
+        from app.services.log_service import LogService
+
+        async with AsyncSessionLocal() as session:
+            asset_rows = await session.execute(
+                select(Asset.id).where(Asset.is_active == True)
+            )
+            asset_ids = [row[0] for row in asset_rows.all()]
+
+            generator = FakeLogGenerator()
+            batch = generator.generate_batch(count=10, asset_ids=asset_ids or None)
+            ingested = await LogService(session).ingest_logs(batch)
+            await session.commit()
+
+            logger.info("Log generation complete", logs_generated=len(ingested))
+
     except Exception as e:
         logger.error("Log generation job failed", error=str(e))
+        raise
 
 
 async def verify_chain_job() -> None:
@@ -184,66 +217,64 @@ async def verify_chain_job() -> None:
     logger.info("Starting chain verification job")
     
     try:
-        from app.ledger.chain import get_ledger, LedgerEventTypes
-        
-        ledger = get_ledger()
-        result = ledger.verify_chain()
-        
-        if result["valid"]:
-            logger.info(
-                "Chain verification passed",
-                blocks_verified=result["blocks_verified"]
-            )
-        else:
-            logger.error(
-                "Chain verification FAILED",
-                issues=result["issues"]
-            )
-            
-            # Log the failure to the chain itself
-            ledger.add_block(
-                event_type=LedgerEventTypes.SYSTEM_CONFIG_CHANGED,
-                data={
-                    "event": "chain_integrity_check_failed",
-                    "issues": result["issues"]
-                },
-                actor="system"
-            )
-        
+        from app.database import AsyncSessionLocal
+        from app.ledger.chain import LedgerEventTypes
+        from app.services.ledger_service import LedgerService
+
+        async with AsyncSessionLocal() as session:
+            ledger = LedgerService(session)
+            result = await ledger.verify_chain()
+
+            if result["valid"]:
+                logger.info(
+                    "Chain verification passed",
+                    blocks_verified=result["blocks_verified"]
+                )
+            else:
+                logger.error(
+                    "Chain verification FAILED",
+                    issues=result["issues"]
+                )
+
+                # Log the failure to the persistent chain itself
+                await ledger.append_block(
+                    action_type=LedgerEventTypes.SYSTEM_CONFIG_CHANGED,
+                    actor="system",
+                    resource_type="ledger",
+                    resource_id="ledger",
+                    data={
+                        "event": "chain_integrity_check_failed",
+                        "issues": result["issues"]
+                    },
+                )
+                await session.commit()
+
     except Exception as e:
         logger.error("Chain verification job failed", error=str(e))
 
 
 async def sync_digital_twin_job() -> None:
-    """Background job to sync digital twin with assets."""
+    """Background job to rebuild the digital twin from persisted assets/topology_edges."""
     logger.info("Starting digital twin sync job")
-    
+
     try:
         from app.twin.engine import get_twin_engine
-        from app.services.asset_service import AssetService
+        from app.services.topology_service import TopologyService
         from app.database import AsyncSessionLocal
-        
+
         twin = get_twin_engine()
-        
+
         async with AsyncSessionLocal() as session:
-            asset_service = AssetService(session)
-            assets = await asset_service.list_assets(limit=1000)
-            
-            # Sync each asset to the digital twin
-            for asset in assets:
-                twin.add_asset(
-                    asset_id=str(asset.id),
-                    asset_type=asset.asset_type.value if asset.asset_type else "unknown",
-                    name=asset.name,
-                    criticality=asset.criticality.value if asset.criticality else "medium",
-                    zone=asset.network_zone or "internal"
-                )
-            
-            logger.info(
-                "Digital twin sync complete",
-                assets_synced=len(assets)
-            )
-        
+            source = await TopologyService(session).hydrate(twin)
+            await session.commit()  # persists generated default edges, if any
+
+        logger.info(
+            "Digital twin sync complete",
+            source=source,
+            nodes=twin.graph.number_of_nodes(),
+            edges=twin.graph.number_of_edges(),
+        )
+
     except Exception as e:
         logger.error("Digital twin sync job failed", error=str(e))
 

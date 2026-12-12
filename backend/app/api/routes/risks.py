@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.database import get_db
+from app.models.risk import RiskStatus
 from app.schemas.risk import RiskResponse, TopRisksResponse
 from app.services.risk_service import RiskService
 from app.auth.jwt import get_current_active_user, TokenData
@@ -200,22 +201,24 @@ async def update_risk_status(
 ):
     """
     Update the status of a risk.
-    
-    Valid statuses: open, mitigated, accepted, transferred
+
+    Valid statuses: values of RiskStatus (active, investigating, mitigating, resolved, accepted)
     """
-    valid_statuses = ["open", "mitigated", "accepted", "transferred"]
-    
-    if new_status not in valid_statuses:
+    valid_statuses = [s.value for s in RiskStatus]
+
+    try:
+        status_enum = RiskStatus(new_status.lower())
+    except ValueError:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid status. Must be one of: {valid_statuses}"
         )
-    
+
     risk_service = RiskService(db)
-    
+
     risk = await risk_service.update_risk_status(
         risk_id=risk_id,
-        new_status=new_status,
+        new_status=status_enum,
         notes=notes,
         updated_by=current_user.user_id
     )
@@ -229,8 +232,8 @@ async def update_risk_status(
     logger.info(
         "Risk status updated",
         risk_id=risk_id,
-        new_status=new_status,
+        new_status=status_enum.value,
         user_id=current_user.user_id
     )
-    
-    return {"message": "Risk status updated", "risk_id": risk_id, "status": new_status}
+
+    return {"message": "Risk status updated", "risk_id": risk_id, "status": status_enum.value}

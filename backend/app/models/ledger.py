@@ -12,6 +12,21 @@ import json
 from app.models.base import DBBaseModel
 
 
+GENESIS_PREVIOUS_HASH = "0" * 64
+
+# Fixed genesis payload: every fresh ledger starts from the same, reproducible
+# genesis hash, so the chain anchor can be checked independently of when (or on
+# which machine) the ledger was initialised.
+GENESIS_DATA = json.dumps(
+    {
+        "action": "genesis",
+        "message": "Contexta Ledger Genesis Block",
+        "version": 1,
+    },
+    sort_keys=True,
+)
+
+
 class LedgerBlock(DBBaseModel):
     """
     Blockchain ledger block for immutable audit trail.
@@ -64,19 +79,13 @@ class LedgerBlock(DBBaseModel):
     
     @classmethod
     def create_genesis_block(cls) -> "LedgerBlock":
-        """Create the genesis (first) block."""
-        data = json.dumps({
-            "action": "genesis",
-            "message": "Contexta Ledger Genesis Block",
-            "timestamp": datetime.utcnow().isoformat()
-        })
-        genesis_hash = "0" * 64
-        data_hash, block_hash = cls.calculate_hash(genesis_hash, data)
-        
+        """Create the deterministic genesis (first) block."""
+        data_hash, block_hash = cls.calculate_hash(GENESIS_PREVIOUS_HASH, GENESIS_DATA)
+
         return cls(
             block_number=0,
-            previous_hash=genesis_hash,
-            data=data,
+            previous_hash=GENESIS_PREVIOUS_HASH,
+            data=GENESIS_DATA,
             data_hash=data_hash,
             block_hash=block_hash,
             action_type="genesis",

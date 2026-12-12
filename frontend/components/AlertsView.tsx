@@ -38,6 +38,23 @@ interface AgentMessage {
   timestamp: string;
 }
 
+function formatConsensusReport(report: unknown): string {
+  if (!report) return "";
+  if (typeof report === "string") return report;
+  if (typeof report === "object") {
+    const r = report as Record<string, unknown>;
+    const parts: string[] = [];
+    if (r.consensus_severity) parts.push(`Severity: ${String(r.consensus_severity).toUpperCase()}`);
+    if (typeof r.confidence_score === "number") parts.push(`Confidence: ${Math.round(r.confidence_score * 100)}%`);
+    if (r.executive_summary) parts.push(String(r.executive_summary));
+    if (Array.isArray(r.immediate_actions) && r.immediate_actions.length > 0) {
+      parts.push(`Actions: ${r.immediate_actions.map(String).join("; ")}`);
+    }
+    return parts.length > 0 ? parts.join(" | ") : JSON.stringify(r);
+  }
+  return String(report);
+}
+
 function formatTimeAgo(dateString: string): string {
   const date = new Date(dateString);
   const now = new Date();
@@ -135,7 +152,7 @@ export default function AlertsView() {
   const handleCloseIncident = async (id: string, title: string) => {
     if (!confirm(`Mark incident "${title}" as resolved?`)) return;
     try {
-      await incidentsApi.close(id, { resolution: "Resolved by SOC Analyst in Alerts View" });
+      await incidentsApi.close(id, { resolution_notes: "Resolved by SOC Analyst in Alerts View" });
       await fetchIncidents(true);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : "Failed to close incident");
@@ -170,7 +187,7 @@ export default function AlertsView() {
       if (res.consensus_report) {
         messages.push({
           agent: "response",
-          message: `[ORCHESTRATOR CONSENSUS] ${res.consensus_report}`,
+          message: `[ORCHESTRATOR CONSENSUS] ${formatConsensusReport(res.consensus_report)}`,
           timestamp: new Date().toLocaleTimeString(),
         });
       }

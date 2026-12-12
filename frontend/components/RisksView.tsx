@@ -42,6 +42,23 @@ interface AgentMessage {
   timestamp: string;
 }
 
+function formatConsensusReport(report: unknown): string {
+  if (!report) return "";
+  if (typeof report === "string") return report;
+  if (typeof report === "object") {
+    const r = report as Record<string, unknown>;
+    const parts: string[] = [];
+    if (r.consensus_severity) parts.push(`Severity: ${String(r.consensus_severity).toUpperCase()}`);
+    if (typeof r.confidence_score === "number") parts.push(`Confidence: ${Math.round(r.confidence_score * 100)}%`);
+    if (r.executive_summary) parts.push(String(r.executive_summary));
+    if (Array.isArray(r.immediate_actions) && r.immediate_actions.length > 0) {
+      parts.push(`Actions: ${r.immediate_actions.map(String).join("; ")}`);
+    }
+    return parts.length > 0 ? parts.join(" | ") : JSON.stringify(r);
+  }
+  return String(report);
+}
+
 function formatTimeAgo(dateString: string): string {
   const date = new Date(dateString);
   const now = new Date();
@@ -83,7 +100,7 @@ export default function RisksView() {
         id: r.id,
         rank: index + 1,
         name: r.title || r.name || r.cve_id || "Unclassified Risk",
-        score: Math.round((r.bwvs_score || r.priority_score || 5.0) * 10),
+        score: Math.round(r.bwvs_score ?? r.priority_score ?? 50),
         severity: (r.severity || "HIGH").toUpperCase(),
         affected: r.affected_assets_count || 1,
         category: "Vulnerability",
@@ -146,7 +163,7 @@ export default function RisksView() {
       if (res.consensus_report) {
         msgs.push({
           agent: "response",
-          message: `[CONSENSUS] ${res.consensus_report}`,
+          message: `[CONSENSUS] ${formatConsensusReport(res.consensus_report)}`,
           timestamp: new Date().toLocaleTimeString(),
         });
       }
@@ -171,16 +188,7 @@ export default function RisksView() {
   };
 
   const handlePlaybookClick = (risk: DisplayRisk) => {
-    const defaultPlaybook = PLAYBOOKS[0] || {
-      id: 1,
-      name: "Automated Incident Containment",
-      description: "Contain and isolate affected systems automatically.",
-      version: "1.0",
-      steps: [
-        { order: 1, action_type: "automated", description: "Isolate network segment" },
-        { order: 2, action_type: "automated", description: "Rotate access tokens" },
-      ],
-    };
+    const defaultPlaybook = Object.values(PLAYBOOKS)[0] ?? null;
     setCurrentPlaybook(defaultPlaybook);
     setIsPlaybookModalOpen(true);
   };

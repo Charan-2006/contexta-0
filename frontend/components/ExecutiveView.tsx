@@ -1,16 +1,16 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
-  TrendingUp,
-  DollarSign,
   Shield,
   FileText,
   CheckCircle,
   AlertTriangle,
   Zap,
   BarChart3,
+  RefreshCw,
 } from "lucide-react";
-import { useState } from "react";
+import { reportsApi, risksApi, type ReportSummary, type Risk } from "@/lib/api";
 
 const C = {
   surface: "#0B1224",
@@ -30,71 +30,128 @@ const C = {
 };
 
 export default function ExecutiveView() {
-  const [selectedQuarter, setSelectedQuarter] = useState("Q4");
+  const [summary, setSummary] = useState<ReportSummary | null>(null);
+  const [topRisks, setTopRisks] = useState<Risk[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadExecutiveData = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [sumRes, risksRes] = await Promise.all([
+        reportsApi.summary(),
+        risksApi.getTop10(),
+      ]);
+      setSummary(sumRes);
+      setTopRisks((risksRes?.risks || []).slice(0, 5));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load executive metrics");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadExecutiveData();
+  }, []);
+
+  const handleDownloadBrief = async () => {
+    try {
+      const blob = await reportsApi.export("json");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "contexta-board-risk-report.json";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to export board briefing");
+    }
+  };
+
+  const avgBwvs = summary?.risks.average_bwvs ?? 0;
+  const openIncidents = summary?.incidents.open ?? 0;
+  const dailyImpact = summary?.assets.total_daily_revenue_impact ?? 0;
+  const ledgerValid = summary?.ledger_blocks.valid ?? false;
+  const resolutionRate =
+    summary && summary.incidents.total > 0
+      ? Math.round((summary.incidents.resolved / summary.incidents.total) * 100)
+      : 0;
 
   const businessMetrics = [
     {
-      label: "BUSINESS RISK SCORE",
-      value: "7.8 / 10",
-      trend: "↑ +0.5",
+      label: "AVG BWVS RISK SCORE",
+      value: summary ? `${avgBwvs.toFixed(1)} / 100` : "—",
+      sub: `${summary?.risks.by_severity.critical ?? 0} critical risks`,
       icon: AlertTriangle,
-      color: C.red,
+      color: avgBwvs >= 70 ? C.red : avgBwvs >= 40 ? C.warning : C.green,
     },
     {
-      label: "FINANCIAL EXPOSURE",
-      value: "$8.2M",
-      trend: "↑ +12%",
+      label: "DAILY REVENUE EXPOSURE",
+      value: summary ? `${dailyImpact.toFixed(1)}L` : "—",
+      sub: `${summary?.assets.total ?? 0} tracked assets (INR/day)`,
       icon: Zap,
       color: C.warning,
     },
     {
-      label: "COMPLIANCE STATUS",
-      value: "94%",
-      trend: "↑ +2%",
+      label: "INCIDENT RESOLUTION RATE",
+      value: summary ? `${resolutionRate}%` : "—",
+      sub: `${openIncidents} open · ${summary?.incidents.resolved ?? 0} resolved`,
       icon: CheckCircle,
       color: C.green,
     },
     {
-      label: "RISK VELOCITY",
-      value: "RISING",
-      trend: "↑ CRIT",
+      label: "AUDIT LEDGER STATUS",
+      value: summary ? (ledgerValid ? "VERIFIED" : "CHECK") : "—",
+      sub: `${summary?.ledger_blocks.count ?? 0} blocks · ${summary?.security_logs.total ?? 0} logs`,
       icon: BarChart3,
-      color: C.accent,
+      color: ledgerValid ? C.accent : C.red,
     },
-  ];
-
-  const complianceFrameworks = [
-    { name: "SOC 2 Type II", status: 98, color: C.green },
-    { name: "ISO 27001", status: 96, color: C.green },
-    { name: "GDPR", status: 92, color: C.green },
-    { name: "HIPAA", status: 88, color: C.warning },
-    { name: "PCI DSS", status: 85, color: C.warning },
   ];
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <div className="text-white text-base font-bold tracking-widest uppercase flex items-center gap-2">
             <Shield className="w-4 h-4 text-amber-400" /> EXECUTIVE BOARD RISK DASHBOARD
           </div>
           <p style={{ color: C.muted, fontSize: 11 }} className="mt-0.5">
-            CISO & Board-level quantifiable cyber risk assessment
+            Live enterprise risk posture derived from persisted BWVS, incident, and asset telemetry
           </p>
         </div>
-        <button
-          onClick={() => alert("Board Briefing Summary exported to immutable ledger.")}
-          style={{
-            background: `${C.accent}22`,
-            border: `1px solid ${C.accent}55`,
-            color: C.accent,
-          }}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition"
-        >
-          <FileText className="w-3.5 h-3.5" />
-          <span>GENERATE BOARD REPORT</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={loadExecutiveData}
+            disabled={loading}
+            style={{ background: C.surface, border: `1px solid ${C.border}`, color: C.muted }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono hover:text-white transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>REFRESH</span>
+          </button>
+          <button
+            onClick={handleDownloadBrief}
+            style={{ background: `${C.accent}22`, border: `1px solid ${C.accent}55`, color: C.accent }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono font-semibold tracking-wider hover:brightness-125 transition"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>EXPORT BOARD REPORT</span>
+          </button>
+        </div>
       </div>
+
+      {error && (
+        <div
+          style={{ background: "rgba(239,68,68,0.15)", border: "1px solid rgba(239,68,68,0.45)", color: "#FCA5A5" }}
+          className="p-2.5 rounded text-xs font-mono"
+        >
+          {error}
+        </div>
+      )}
 
       {/* Business Metrics */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -103,30 +160,18 @@ export default function ExecutiveView() {
           return (
             <div
               key={index}
-              style={{
-                background: C.card,
-                border: `1px solid ${C.border}`,
-                borderRadius: 8,
-                padding: 14,
-              }}
+              style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 }}
             >
               <div className="flex items-center justify-between mb-2">
                 <Icon className="w-5 h-5" style={{ color: metric.color }} />
-                <span
-                  style={{
-                    color: metric.color,
-                    fontFamily: "'JetBrains Mono', monospace",
-                    fontSize: 10,
-                    fontWeight: 700,
-                  }}
-                >
-                  {metric.trend}
+                <span style={{ color: C.dim, fontFamily: "'JetBrains Mono', monospace", fontSize: 10 }}>
+                  LIVE DB
                 </span>
               </div>
               <div
                 style={{
                   color: metric.color,
-                  fontSize: 24,
+                  fontSize: 22,
                   fontWeight: 700,
                   fontFamily: "'JetBrains Mono', monospace",
                   lineHeight: 1.1,
@@ -134,139 +179,70 @@ export default function ExecutiveView() {
               >
                 {metric.value}
               </div>
-              <div
-                style={{
-                  color: C.muted,
-                  fontSize: 10,
-                  letterSpacing: 1.2,
-                  fontWeight: 700,
-                  marginTop: 4,
-                }}
-              >
+              <div style={{ color: C.muted, fontSize: 10, letterSpacing: 1.2, fontWeight: 700, marginTop: 4 }}>
                 {metric.label}
               </div>
+              <div style={{ color: C.dim, fontSize: 10, marginTop: 4 }}>{metric.sub}</div>
             </div>
           );
         })}
       </div>
 
-      {/* Financial Impact & Compliance */}
+      {/* Asset Criticality & Top Risks */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Financial Exposure */}
-        <div
-          style={{
-            background: C.card,
-            border: `1px solid ${C.border}`,
-            borderRadius: 8,
-            padding: 16,
-          }}
-        >
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
           <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-            FINANCIAL EXPOSURE ANALYSIS ($ USD)
+            ASSET CRITICALITY EXPOSURE BREAKDOWN
           </div>
           <div className="space-y-3 font-mono text-xs">
-            <div className="flex justify-between items-center pb-2.5 border-b" style={{ borderColor: "rgba(99,102,241,0.15)" }}>
-              <span className="text-slate-300">Potential Breach Containment Cost</span>
-              <span className="font-bold text-red-400 text-sm">$4.5M</span>
-            </div>
-            <div className="flex justify-between items-center pb-2.5 border-b" style={{ borderColor: "rgba(99,102,241,0.15)" }}>
-              <span className="text-slate-300">Ransomware Interruption Impact</span>
-              <span className="font-bold text-red-400 text-sm">$2.8M</span>
-            </div>
-            <div className="flex justify-between items-center pb-2.5 border-b" style={{ borderColor: "rgba(99,102,241,0.15)" }}>
-              <span className="text-slate-300">Regulatory Fine Exposure (GDPR/SEC)</span>
-              <span className="font-bold text-amber-400 text-sm">$900K</span>
-            </div>
+            {summary &&
+              Object.entries(summary.assets.by_criticality).map(([tier, count]) => (
+                <div
+                  key={tier}
+                  className="flex justify-between items-center pb-2.5 border-b"
+                  style={{ borderColor: "rgba(99,102,241,0.15)" }}
+                >
+                  <span className="text-slate-300 uppercase">{tier.replace(/_/g, " ")}</span>
+                  <span className="font-bold text-cyan-400 text-sm">{count} assets</span>
+                </div>
+              ))}
             <div className="flex justify-between items-center pt-1 font-bold">
-              <span className="text-white uppercase tracking-wider text-xs">Aggregate Business Exposure</span>
-              <span className="text-cyan-400 text-base">$8.2M</span>
+              <span className="text-white uppercase tracking-wider text-xs">Total Daily Revenue At Risk</span>
+              <span className="text-amber-400 text-base">{dailyImpact.toFixed(2)}L INR/day</span>
             </div>
           </div>
         </div>
 
-        {/* Compliance Status */}
-        <div
-          style={{
-            background: C.card,
-            border: `1px solid ${C.border}`,
-            borderRadius: 8,
-            padding: 16,
-          }}
-        >
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
           <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-            COMPLIANCE AUDIT ATTESTATION
+            TOP BUSINESS-WEIGHTED RISKS
           </div>
-          <div className="space-y-3">
-            {complianceFrameworks.map((framework, index) => (
-              <div key={index} className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-300 font-semibold">{framework.name}</span>
-                  <span className="font-mono font-bold text-white">{framework.status}%</span>
-                </div>
-                <div style={{ background: C.surface }} className="w-full rounded-full h-1.5 overflow-hidden">
-                  <div
-                    className="h-1.5 rounded-full transition-all"
-                    style={{
-                      width: `${framework.status}%`,
-                      background: framework.color,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
+          <div className="space-y-2.5">
+            {topRisks.length === 0 ? (
+              <div className="text-xs text-slate-400 font-mono">No prioritized risks recorded.</div>
+            ) : (
+              topRisks.map((risk) => {
+                const score = Math.round(risk.bwvs_score ?? risk.priority_score ?? 0);
+                const color = score >= 80 ? C.red : score >= 60 ? C.warning : C.cyan;
+                return (
+                  <div key={risk.id} className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-200 font-semibold truncate pr-3">{risk.title}</span>
+                      <span className="font-mono font-bold" style={{ color }}>
+                        {score}/100
+                      </span>
+                    </div>
+                    <div style={{ background: C.surface }} className="w-full rounded-full h-1.5 overflow-hidden">
+                      <div
+                        className="h-1.5 rounded-full transition-all"
+                        style={{ width: `${Math.min(100, Math.max(0, score))}%`, background: color }}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
-        </div>
-      </div>
-
-      {/* Quarterly Risk Trends */}
-      <div
-        style={{
-          background: C.card,
-          border: `1px solid ${C.border}`,
-          borderRadius: 8,
-          padding: 16,
-        }}
-      >
-        <div style={{ color: C.text, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-          QUARTERLY BUSINESS RISK TRENDS
-        </div>
-        <div className="grid grid-cols-4 gap-3">
-          {[
-            { quarter: "Q1", score: 6.8, color: C.cyan },
-            { quarter: "Q2", score: 7.2, color: C.cyan },
-            { quarter: "Q3", score: 7.5, color: C.warning },
-            { quarter: "Q4", score: 7.8, color: C.red },
-          ].map((item) => (
-            <button
-              key={item.quarter}
-              onClick={() => setSelectedQuarter(item.quarter)}
-              style={{
-                background: selectedQuarter === item.quarter ? "rgba(34,211,238,0.12)" : C.surface,
-                border: `1px solid ${selectedQuarter === item.quarter ? C.accent : C.border}`,
-              }}
-              className="text-center p-3 rounded-lg transition-all cursor-pointer font-mono"
-            >
-              <div
-                style={{
-                  color: selectedQuarter === item.quarter ? C.accent : C.text,
-                  fontSize: 20,
-                  fontWeight: 700,
-                }}
-              >
-                {item.quarter} 2026
-              </div>
-              <div
-                style={{
-                  color: item.color,
-                  fontSize: 11,
-                  marginTop: 3,
-                  fontWeight: 600,
-                }}
-              >
-                RISK: {item.score} / 10
-              </div>
-            </button>
-          ))}
         </div>
       </div>
     </div>

@@ -18,8 +18,10 @@ aiosqlite==0.22.1
 redis==5.0.1
 aioredis==2.0.1
 
-# AI - Google Gemini
-google-generativeai>=0.8.6
+# AI - Google Gemini (supported google-genai SDK; replaces EOL google-generativeai).
+# Pinned: google-genai 1.2.0 is the newest release compatible with pydantic==2.5.3 /
+# httpx==0.26.0 above; newer releases require pydantic>=2.12 and httpx 0.28+.
+google-genai==1.2.0
 
 # Scheduling
 apscheduler==3.10.4

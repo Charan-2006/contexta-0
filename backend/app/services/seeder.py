@@ -30,7 +30,9 @@ from app.models.playbook import Playbook
 from app.models.user import User, UserRole
 from app.auth.password import hash_password
 from app.services.playbook_service import PlaybookService
-from app.ledger.chain import get_ledger, LedgerEventTypes
+from app.ledger.chain import LedgerEventTypes
+from app.models.topology import TopologyEdge
+from app.services.ledger_service import LedgerService
 from app.services.gemini_service import gemini_service, GeminiServiceError
 from app.risk_engine.bwvs import BWVSCalculator
 
@@ -1011,35 +1013,38 @@ class DatabaseSeeder:
         return created_incidents
 
     async def seed_ledger(self, assets: List[Asset], risks: List[Risk], incidents: List[Incident]) -> int:
-        """Seed ledger blocks to provide immediate immutable audit history."""
-        ledger = get_ledger()
-        if len(ledger.chain) <= 1:
-            if len(ledger.chain) == 0:
-                ledger.create_genesis_block()
-            
-            ledger.add_block(
-                event_type=LedgerEventTypes.ACTION_TAKEN,
+        """Seed persistent ledger blocks to provide immediate immutable audit history."""
+        ledger = LedgerService(self.db)
+        await ledger.initialize_ledger()
+        if await ledger.count_blocks() <= 1:
+            await ledger.append_block(
+                action_type=LedgerEventTypes.ACTION_TAKEN,
+                actor="system:discovery-agent",
+                resource_type="asset",
                 data={"asset_count": len(assets), "environment": "enterprise-prod", "action": "asset_inventory_synced"},
-                actor="system:discovery-agent"
             )
-            ledger.add_block(
-                event_type=LedgerEventTypes.RISK_CALCULATED,
+            await ledger.append_block(
+                action_type=LedgerEventTypes.RISK_CALCULATED,
+                actor="system:risk-engine",
+                resource_type="risk",
                 data={"risks_calculated": len(risks), "model": "BWVS-v1", "top_risk_cve": risks[0].cve_id if risks else "N/A"},
-                actor="system:risk-engine"
             )
             for inc in incidents[:3]:
                 severity_str = inc.severity.value if hasattr(inc.severity, "value") else str(inc.severity)
-                ledger.add_block(
-                    event_type=LedgerEventTypes.INCIDENT_CREATED,
+                await ledger.append_block(
+                    action_type=LedgerEventTypes.INCIDENT_CREATED,
+                    actor="system:alert-correlator",
+                    resource_type="incident",
+                    resource_id=str(inc.id),
                     data={"incident_id": str(inc.id), "title": inc.title, "severity": severity_str},
-                    actor="system:alert-correlator"
                 )
-            ledger.add_block(
-                event_type=LedgerEventTypes.PLAYBOOK_TRIGGERED,
+            await ledger.append_block(
+                action_type=LedgerEventTypes.PLAYBOOK_TRIGGERED,
+                actor="system:soar-engine",
+                resource_type="playbook",
                 data={"playbook": "Malware Containment", "action": "stage-ready"},
-                actor="system:soar-engine"
             )
-        return len(ledger.chain)
+        return await ledger.count_blocks()
 
     async def run_full_seed(self) -> Dict[str, Any]:
         """
@@ -1115,6 +1120,7 @@ class DatabaseSeeder:
             await self.db.execute(RiskScore.__table__.delete())
             await self.db.execute(Risk.__table__.delete())
             await self.db.execute(CVE.__table__.delete())
+            await self.db.execute(TopologyEdge.__table__.delete())  # FK -> assets
             await self.db.execute(Asset.__table__.delete())
             await self.db.commit()
             

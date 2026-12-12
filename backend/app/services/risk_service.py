@@ -126,7 +126,12 @@ class RiskService:
                         "name": asset.name,
                         "type": asset.asset_type.value,
                         "software": asset.software,
-                        "criticality": asset.criticality.value
+                        "criticality": asset.criticality.value,
+                        # Context for the deterministic (offline) relevance score
+                        "exposure_level": asset.exposure_level.value if asset.exposure_level else None,
+                        "cvss_score": cve.cvss_score,
+                        "cisa_kev": bool(cve.cisa_kev),
+                        "has_exploit": bool(cve.has_exploit),
                     }
                 )
                 ai_relevance_pct = ai_result.get("relevance_percentage", 50)
@@ -508,27 +513,39 @@ class RiskService:
         self,
         risk_id: str,
         new_status: RiskStatus,
-        notes: str = None
+        notes: str = None,
+        updated_by: Optional[str] = None
     ) -> Optional[Risk]:
         """
         Update risk status.
-        
+
         Args:
             risk_id: Risk UUID string
-            new_status: New status value
+            new_status: New status (RiskStatus or its string value)
             notes: Optional notes
-            
+            updated_by: ID of the user making the change (audit logging)
+
         Returns:
             Updated Risk or None
+
+        Raises:
+            ValueError: If new_status is not a valid RiskStatus
         """
+        new_status = RiskStatus(new_status)
+
         risk = await self.get_risk(risk_id)
         if not risk:
             return None
-        
+
         risk.status = new_status
         if notes:
             risk.remediation_notes = notes
-        
+
         await self.db.flush()
-        logger.info("Risk status updated", risk_id=risk_id, status=new_status.value)
+        logger.info(
+            "Risk status updated",
+            risk_id=risk_id,
+            status=new_status.value,
+            updated_by=updated_by
+        )
         return risk

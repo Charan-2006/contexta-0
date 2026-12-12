@@ -6,14 +6,18 @@ JWT token creation and verification utilities.
 
 from typing import Optional, List
 from datetime import datetime, timedelta, timezone
+import uuid
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.auth.revocation import is_jti_revoked, revoke_jti
 from app.config import get_settings
-from app.models.user import UserRole
+from app.database import get_db
+from app.models.user import User, UserRole
 
 logger = structlog.get_logger()
 settings = get_settings()
@@ -36,6 +40,24 @@ class TokenData(BaseModel):
     email: Optional[str] = None
     role: Optional[str] = None
     exp: Optional[datetime] = None
+    jti: Optional[str] = None
+    token_type: Optional[str] = None
+
+
+def _new_jti() -> str:
+    return str(uuid.uuid4())
+
+
+def seconds_until(exp: Optional[datetime]) -> float:
+    """Seconds from now until ``exp`` (0 if past/unknown) — the revocation TTL."""
+    if exp is None:
+        return 0.0
+    return max((exp - datetime.now(timezone.utc)).total_seconds(), 0.0)
+
+
+def revoke_token(token_data: "TokenData") -> None:
+    """Revoke a verified token until it would have expired anyway."""
+    revoke_jti(token_data.jti, seconds_until(token_data.exp))
 
 
 def create_access_token(
@@ -64,7 +86,8 @@ def create_access_token(
     to_encode.update({
         "exp": expire,
         "iat": datetime.now(timezone.utc),
-        "type": "access"
+        "type": "access",
+        "jti": _new_jti(),
     })
     
     encoded_jwt = jwt.encode(
@@ -108,7 +131,8 @@ def create_refresh_token(
     to_encode.update({
         "exp": expire,
         "iat": datetime.now(timezone.utc),
-        "type": "refresh"
+        "type": "refresh",
+        "jti": _new_jti(),
     })
     
     encoded_jwt = jwt.encode(
@@ -165,14 +189,30 @@ def verify_token(token: str, token_type: str = "access") -> TokenData:
         user_id: str = payload.get("sub")
         if user_id is None:
             raise credentials_exception
-        
+
+        # Every token we issue carries a jti; one without it can't be revoked.
+        jti = payload.get("jti")
+        if not jti:
+            logger.warning("Token without jti rejected", user_id=user_id)
+            raise credentials_exception
+
+        if is_jti_revoked(jti):
+            logger.warning("Revoked token rejected", user_id=user_id, token_type=token_type)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token has been revoked",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
         token_data = TokenData(
             user_id=user_id,
             email=payload.get("email"),
             role=payload.get("role"),
-            exp=datetime.fromtimestamp(payload.get("exp"), tz=timezone.utc)
+            exp=datetime.fromtimestamp(payload.get("exp"), tz=timezone.utc),
+            jti=jti,
+            token_type=token_type,
         )
-        
+
         return token_data
         
     except JWTError as e:
@@ -196,21 +236,36 @@ async def get_current_user(
 
 
 async def get_current_active_user(
-    current_user: TokenData = Depends(get_current_user)
+    current_user: TokenData = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> TokenData:
     """
-    FastAPI dependency to get current active user.
-    
-    Can be extended to check if user is active in database.
-    
-    Args:
-        current_user: Current user from token
-        
-    Returns:
-        Active user token data
+    FastAPI dependency: the token's user must still exist and be active.
+
+    Deleting or disabling a user takes effect on their very next request, even
+    with an unexpired token. The returned role/email come from the database, so
+    a role change (e.g. admin demoted to analyst) also applies immediately.
+
+    Raises:
+        HTTPException 401: user id malformed, user missing, or user disabled
     """
-    # In production, you would verify user is still active in DB
-    return current_user
+    inactive = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="User not found or inactive",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        user_uuid = uuid.UUID(str(current_user.user_id))
+    except (ValueError, TypeError, AttributeError):
+        raise inactive
+
+    user = await db.get(User, user_uuid)
+    if user is None or not user.is_active:
+        logger.warning("Rejected token for missing/inactive user", user_id=current_user.user_id)
+        raise inactive
+
+    role = user.role.value if hasattr(user.role, "value") else str(user.role)
+    return current_user.model_copy(update={"role": role, "email": user.email})
 
 
 def require_role(allowed_roles: List[UserRole]):
@@ -302,30 +357,20 @@ async def get_current_user_optional(
 ) -> Optional[TokenData]:
     """
     FastAPI dependency to optionally get current user from JWT token.
-    Returns None if no token or invalid token (for demo mode).
-    
+
+    Never fabricates an identity: a missing or invalid Bearer token yields
+    None, and callers must treat that as an anonymous request.
+
     Args:
         token: Optional JWT token from request header
-        
+
     Returns:
-        Token data with user information, or None for demo mode
+        Token data with user information, or None if unauthenticated
     """
     if token is None:
-        # Demo mode - return a demo user
-        return TokenData(
-            user_id="demo-user",
-            email="demo@contexta.io",
-            role="analyst",
-            exp=datetime.now(timezone.utc) + timedelta(hours=24)
-        )
-    
+        return None
+
     try:
         return verify_token(token, "access")
     except HTTPException:
-        # Invalid token - fall back to demo mode
-        return TokenData(
-            user_id="demo-user",
-            email="demo@contexta.io",
-            role="analyst",
-            exp=datetime.now(timezone.utc) + timedelta(hours=24)
-        )
+        return None

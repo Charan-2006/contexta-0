@@ -15,7 +15,7 @@ import ActionsView from "@/components/ActionsView";
 import ReportsView from "@/components/ReportsView";
 import ExecutiveView from "@/components/ExecutiveView";
 import SettingsView from "@/components/SettingsView";
-import { authApi, apiClient, incidentsApi, ledgerApi, risksApi, playbooksApi } from "@/lib/api";
+import { authApi, apiClient, incidentsApi, ledgerApi, risksApi, playbooksApi, agentsApi, logsApi, reportsApi, twinApi, isPersistedIncidentId, AGENT_TYPES } from "@/lib/api";
 
 // ─── PALETTE & CONSTANTS ───────────────────────────────────────────────────
 const C = {
@@ -431,48 +431,110 @@ function StatBox({ label, value, sub, color=C.accent, labelColor=C.muted, subCol
 }
 
 // ─── NETWORK TOPOLOGY (Digital Twin) ─────────────────────────────────────
-function TopologyCanvas({ threats }) {
-  const nodes = [
-    { id:"fw",      label:"Firewall",      x:300, y:40,  color:C.green,  type:"security" },
-    { id:"lb",      label:"Load Balancer", x:300, y:130, color:C.accent, type:"infra" },
-    { id:"web1",    label:"Web-01",        x:160, y:230, color:C.accent, type:"server" },
-    { id:"web2",    label:"Web-02",        x:300, y:230, color:C.accent, type:"server" },
-    { id:"web3",    label:"Web-03",        x:440, y:230, color:C.accent, type:"server" },
-    { id:"db1",     label:"DB Primary",   x:200, y:330, color:C.yellow, type:"database" },
-    { id:"db2",     label:"DB Replica",   x:400, y:330, color:C.yellow, type:"database" },
-    { id:"int",     label:"Internal Net", x:300, y:420, color:C.purple, type:"network" },
-    { id:"admin",   label:"Admin Host",   x:120, y:420, color:C.orange, type:"endpoint" },
-    { id:"attacker",label:"Active Threat", x:300, y:-40, color:C.red,   type:"threat" },
-  ];
-  const edges = [
-    ["attacker","fw"],["fw","lb"],["lb","web1"],["lb","web2"],["lb","web3"],
-    ["web1","db1"],["web2","db1"],["web3","db2"],["db1","int"],["db2","int"],
-    ["int","admin"],
-  ];
-  const attackedNodes = new Set(threats.slice(0,3).map(t=>rndPick(["web1","web2","db1","admin"])));
+function TopologyCanvas({ nodes: rawNodes = [], edges: rawEdges = [], threats = [] }) {
+  if (!rawNodes || rawNodes.length === 0) {
+    return (
+      <div style={{ padding: 48, textAlign: "center", color: C.muted, fontSize: 12, fontFamily: "'JetBrains Mono', monospace" }}>
+        No digital twin topology nodes loaded yet. Add assets or sync topology from the backend.
+      </div>
+    );
+  }
+
+  const zoneRank = (zone) => {
+    const z = String(zone || "internal").toLowerCase();
+    if (z === "external" || z === "dmz") return 0;
+    if (z === "internal") return 1;
+    return 2;
+  };
+
+  const byTier = [[], [], []];
+  rawNodes.forEach((n) => {
+    byTier[zoneRank(n.zone)].push(n);
+  });
+
+  const width = 640;
+  const tierYs = [75, 225, 375];
+  const positioned = [];
+  byTier.forEach((group, tierIdx) => {
+    const y = tierYs[tierIdx];
+    const step = width / (group.length + 1);
+    group.forEach((n, idx) => {
+      const crit = String(n.criticality || "medium").toLowerCase();
+      const color =
+        crit === "critical" ? C.red : crit === "high" ? C.orange : crit === "medium" ? C.yellow : C.green;
+      positioned.push({
+        id: n.id,
+        label: n.name || n.id,
+        zone: n.zone || "internal",
+        x: Math.round(step * (idx + 1)),
+        y,
+        color,
+      });
+    });
+  });
+
+  const nodeMap = new Map(positioned.map((n) => [n.id, n]));
+  const threatSources = new Set(
+    threats
+      .filter((t) => t.status !== "RESOLVED")
+      .map((t) => String(t.src || "").toLowerCase())
+  );
+
   return (
-    <svg width="100%" viewBox="0 0 600 480" style={{ overflow:"visible" }}>
+    <svg width="100%" viewBox="0 0 640 440" style={{ overflow: "visible" }}>
       <defs>
         <filter id="glow">
-          <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
-          <feMerge><feMergeNode in="coloredBlur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          <feGaussianBlur stdDeviation="3" result="coloredBlur" />
+          <feMerge>
+            <feMergeNode in="coloredBlur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
         </filter>
       </defs>
-      {edges.map(([a,b],i)=>{
-        const na=nodes.find(n=>n.id===a), nb=nodes.find(n=>n.id===b);
-        const attacked = attackedNodes.has(b)||attackedNodes.has(a);
-        return <line key={i} x1={na.x} y1={na.y+480*0} x2={nb.x} y2={nb.y}
-          stroke={attacked?C.red:C.border2} strokeWidth={attacked?1.5:1}
-          strokeDasharray={attacked?"4 3":""} opacity={0.7} />;
+      {rawEdges.map((edge, i) => {
+        const na = nodeMap.get(edge.source);
+        const nb = nodeMap.get(edge.target);
+        if (!na || !nb) return null;
+        const attacked =
+          threatSources.has(String(na.id).toLowerCase()) ||
+          threatSources.has(String(nb.id).toLowerCase()) ||
+          threatSources.has(String(na.label).toLowerCase()) ||
+          threatSources.has(String(nb.label).toLowerCase());
+        return (
+          <line
+            key={`${edge.source}-${edge.target}-${i}`}
+            x1={na.x}
+            y1={na.y}
+            x2={nb.x}
+            y2={nb.y}
+            stroke={attacked ? C.red : C.border2}
+            strokeWidth={attacked ? 1.5 : 1}
+            strokeDasharray={attacked ? "4 3" : ""}
+            opacity={0.7}
+          />
+        );
       })}
-      {nodes.map(n=>{
-        const attacked = attackedNodes.has(n.id);
+      {positioned.map((n) => {
+        const attacked =
+          threatSources.has(String(n.id).toLowerCase()) ||
+          threatSources.has(String(n.label).toLowerCase());
         return (
           <g key={n.id}>
-            {attacked && <circle cx={n.x} cy={n.y} r={18} fill={C.red} opacity={0.15} filter="url(#glow)" />}
-            <circle cx={n.x} cy={n.y} r={12} fill={C.card} stroke={attacked?C.red:n.color} strokeWidth={1.5} />
-            <circle cx={n.x} cy={n.y} r={5} fill={attacked?C.red:n.color} />
-            <text x={n.x} y={n.y+26} textAnchor="middle" fontSize={9} fill={C.muted} fontFamily="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace">{n.label}</text>
+            {attacked && (
+              <circle cx={n.x} cy={n.y} r={18} fill={C.red} opacity={0.18} filter="url(#glow)" />
+            )}
+            <circle cx={n.x} cy={n.y} r={11} fill={C.card} stroke={attacked ? C.red : n.color} strokeWidth={1.5} />
+            <circle cx={n.x} cy={n.y} r={4.5} fill={attacked ? C.red : n.color} />
+            <text
+              x={n.x}
+              y={n.y + 23}
+              textAnchor="middle"
+              fontSize={9}
+              fill={C.muted}
+              fontFamily="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace"
+            >
+              {String(n.label).slice(0, 18)}
+            </text>
           </g>
         );
       })}
@@ -662,6 +724,8 @@ export default function ContexaSOC() {
   const [blocks, setBlocks] = useState([]);
   const [bwvsScore, setBwvsScore] = useState(7.4);
   const [agentLogs, setAgentLogs] = useState([]);
+  const [reportSummary, setReportSummary] = useState(null);
+  const [twinGraph, setTwinGraph] = useState({ nodes: [], edges: [], stats: null, source: null });
   const [selected, setSelected] = useState(null);
   const [running, setRunning] = useState(true);
 
@@ -677,13 +741,23 @@ export default function ContexaSOC() {
   });
   const [modelHealthSeries, setModelHealthSeries] = useState(MODEL_HEALTH_SERIES);
 
+  const formatMetricDuration = (seconds) => {
+    if (seconds === null || seconds === undefined || Number.isNaN(seconds)) return "N/A";
+    if (seconds < 60) return `${Number(seconds).toFixed(1)}s`;
+    if (seconds < 3600) return `${(Number(seconds) / 60).toFixed(1)}m`;
+    return `${(Number(seconds) / 3600).toFixed(1)}h`;
+  };
+
   // Live real data sync with backend
   const syncBackendData = useCallback(async () => {
     try {
-      const [incidentsRes, blocksRes, risksRes] = await Promise.allSettled([
+      const [incidentsRes, blocksRes, risksRes, logsRes, summaryRes, twinRes] = await Promise.allSettled([
         incidentsApi.list({ page_size: 25 }),
         ledgerApi.getBlocks(),
         risksApi.getTop10(),
+        logsApi.list({ limit: 25 }),
+        reportsApi.summary(),
+        twinApi.exportTopology(),
       ]);
 
       if (incidentsRes.status === "fulfilled" && incidentsRes.value) {
@@ -720,6 +794,34 @@ export default function ContexaSOC() {
       if (risksRes.status === "fulfilled" && risksRes.value?.risks?.length > 0) {
         const topScore = risksRes.value.risks[0]?.bwvs_score || 7.4;
         setBwvsScore(+(topScore > 10 ? topScore / 10 : topScore).toFixed(1));
+      }
+
+      if (logsRes.status === "fulfilled" && Array.isArray(logsRes.value?.items)) {
+        const mappedLogs = logsRes.value.items.map((l) => {
+          const sevKey = String(l.severity || "INFO").toUpperCase();
+          return {
+            id: l.id,
+            ts: l.created_at ? new Date(l.created_at).toLocaleTimeString() : "—",
+            agent: `${String(l.source || "SIEM").toUpperCase()} · ${sevKey}`,
+            msg: l.message,
+            color: SEV_COLORS[sevKey] || C.cyan,
+            at: l.created_at ? new Date(l.created_at).getTime() : Date.now(),
+          };
+        });
+        setAgentLogs(mappedLogs);
+      }
+
+      if (summaryRes.status === "fulfilled" && summaryRes.value) {
+        setReportSummary(summaryRes.value);
+      }
+
+      if (twinRes.status === "fulfilled" && twinRes.value) {
+        setTwinGraph({
+          nodes: Array.isArray(twinRes.value.nodes) ? twinRes.value.nodes : [],
+          edges: Array.isArray(twinRes.value.edges) ? twinRes.value.edges : [],
+          stats: twinRes.value.stats || null,
+          source: twinRes.value.source || null,
+        });
       }
     } catch (err) {
       console.warn("Backend sync error:", err);
@@ -789,22 +891,46 @@ export default function ContexaSOC() {
     };
   }, [agentLogs]);
 
-  const handleAgentDiscussion = useCallback(async (riskName) => {
+  // DISCUSS: a persisted incident (UUID) runs the real 5-agent orchestrator
+  // (result is stored in incident_analyses); anything else uses the demo discussion.
+  const handleAgentDiscussion = useCallback(async (riskName, incidentId) => {
     setDiscussionRisk(riskName);
     setDiscussionOpen(true);
     setDiscussionLoading(true);
     setDiscussionMessages([]);
     try {
-      const encoded = encodeURIComponent(riskName);
-      const res = await apiClient.post(`/agents/analyze/demo?risk_title=${encoded}&agents=analyst&agents=intel&agents=forensics&agents=business&agents=response`);
+      if (isPersistedIncidentId(incidentId)) {
+        const res = await agentsApi.analyze(incidentId);
+        const start = Date.now();
+        const stamp = (i) => new Date(start + i * 1000).toLocaleTimeString();
+        const messages = AGENT_TYPES
+          .filter((key) => res?.agent_results?.[key])
+          .map((key, i) => {
+            const r = res.agent_results[key];
+            const recs = (r.recommendations || []).slice(0, 2).map((x) => (typeof x === "string" ? x : x?.action || x?.recommendation || "")).filter(Boolean);
+            const conf = typeof r.confidence === "number" ? ` (confidence ${Math.round(r.confidence * 100)}%)` : "";
+            return {
+              agent: key,
+              message: `${r.summary || "Analysis complete."}${conf}${recs.length ? `\n\nRecommends: ${recs.join(" · ")}` : ""}`,
+              timestamp: stamp(i),
+            };
+          });
+        const c = res?.consensus_report;
+        if (c) {
+          const actions = (c.immediate_actions || []).slice(0, 3).join(" · ");
+          messages.push({
+            agent: "response",
+            message: `[CONSENSUS · ${c.agents_reporting}/${c.total_agents} agents · ${String(c.consensus_severity).toUpperCase()} · confidence ${Math.round((c.confidence_score || 0) * 100)}% · ${res.generated_by}]\n${c.executive_summary || ""}${actions ? `\n\nImmediate actions: ${actions}` : ""}`,
+            timestamp: stamp(messages.length),
+          });
+        }
+        setDiscussionMessages(messages.length ? messages : [{ agent: "analyst", message: "Analysis executed. No agent output returned.", timestamp: new Date().toLocaleTimeString() }]);
+        return;
+      }
+
+      const res = await agentsApi.analyzeDemo(riskName);
       if (res?.discussion) {
         setDiscussionMessages(res.discussion);
-      } else if (res?.analyses) {
-        setDiscussionMessages(res.analyses.map(a => ({
-          agent: a.agent_type?.toLowerCase() || "analyst",
-          message: a.recommendations?.join(" ") || "Analyzed IOCs and correlation paths.",
-          timestamp: new Date().toLocaleTimeString(),
-        })));
       } else {
         setDiscussionMessages([{ agent:"analyst", message:"Analysis executed. Consensus generated.", timestamp:new Date().toLocaleTimeString() }]);
       }
@@ -947,35 +1073,6 @@ export default function ContexaSOC() {
     return () => clearInterval(timer);
   }, [modelHealthLive]);
 
-  useEffect(()=>{
-    if(!running) return;
-    const t = setInterval(()=>{
-      if (typeof document !== "undefined" && document.hidden) return;
-      const agent = rndPick(AGENTS);
-      const nextLog = {
-        ts:new Date().toLocaleTimeString(),
-        agent:agent.name,
-        msg:rndPick([
-          "Correlating live telemetry with MITRE ATT&CK",
-          "Scanning lateral movement vectors",
-          "Verifying BWVS vulnerability metrics",
-          "Executing enterprise containment policy",
-          "Querying CVE intelligence for zero-day matches",
-          "Monitoring anomalous process execution",
-          "Cross-referencing CISA KEV catalog",
-          "Synchronizing immutable audit trail"
-        ]),
-        color:agent.color,
-        at: Date.now(),
-      };
-
-      startTransition(() => {
-        setAgentLogs(p=>[nextLog,...p].slice(0,15));
-      });
-    }, 4000);
-    return ()=>clearInterval(t);
-  },[running]);
-
   const critCount = threats.filter(t=>t.severity==="CRITICAL").length;
   const activeThreats = threats.filter(t=>t.status!=="RESOLVED").length;
 
@@ -1100,11 +1197,11 @@ export default function ContexaSOC() {
           {page==="dashboard" && (
             <div>
               <div style={{ display:"flex", gap:12, marginBottom:20, flexWrap:"wrap" }}>
-                <StatBox label="ACTIVE THREATS" value={activeThreats} sub="↑ 3 since last hour" color={C.red} />
+                <StatBox label="ACTIVE THREATS" value={reportSummary?.incidents?.open ?? activeThreats} sub={`${reportSummary?.incidents?.total ?? threats.length} total incidents`} color={C.red} />
                 <StatBox label="CRITICAL ALERTS" value={critCount} sub="Requires immediate action" color={C.orange} />
                 <StatBox label="CVEs TRACKED" value={cveStats.total||cves.length} sub={`${cveStats.kev||cves.filter(c=>c.kev).length} in CISA KEV`} color={C.purple} />
-                <StatBox label="MTTD" value="1.4s" sub="Mean time to detect" color={C.cyan} />
-                <StatBox label="IPs BLOCKED" value={threats.filter(t=>t.type==="DDoS"||t.type==="BruteForce").length} sub="Auto-blocked by SOAR" color={C.accent} />
+                <StatBox label="MTTD" value={formatMetricDuration(reportSummary?.incidents?.mttd_seconds)} sub="Mean time to detect" color={C.cyan} />
+                <StatBox label="RESOLVED INCIDENTS" value={reportSummary?.incidents?.resolved ?? 0} sub={`MTTR: ${formatMetricDuration(reportSummary?.incidents?.mttr_seconds)}`} color={C.accent} />
                 <StatBox label="BWVS SCORE" value={bwvsScore} sub="Business risk index" color={bwvsScore>=7?C.red:C.yellow} />
               </div>
 
@@ -1126,7 +1223,7 @@ export default function ContexaSOC() {
                         </span>
                         <span style={{ display:"flex", alignItems:"center", gap:6 }}>
                           <span style={{ color:t.status==="RESOLVED"?C.green:t.status==="ESCALATED"?C.red:C.yellow, fontSize:10 }}>{t.status}</span>
-                          <button onClick={(e)=>{e.stopPropagation();handleAgentDiscussion(`${t.type} attack from ${t.src} — ${t.severity}`);}} style={{ background:C.accent+"22", border:`1px solid ${C.accent}44`, borderRadius:3, color:C.accent, padding:"1px 6px", fontSize:9, cursor:"pointer", fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>DISCUSS</button>
+                          <button onClick={(e)=>{e.stopPropagation();handleAgentDiscussion(`${t.type} attack from ${t.src} — ${t.severity}`, t.id);}} style={{ background:C.accent+"22", border:`1px solid ${C.accent}44`, borderRadius:3, color:C.accent, padding:"1px 6px", fontSize:9, cursor:"pointer", fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>DISCUSS</button>
                         </span>
                       </div>
                     ))}
@@ -1134,16 +1231,24 @@ export default function ContexaSOC() {
                 </Card>
 
                 <Card glow={C.purple}>
-                  <Label color={C.purple}>AI AGENT ACTIVITY</Label>
+                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:6 }}>
+                    <Label color={C.purple}>SIEM LOG & AGENT ACTIVITY</Label>
+                    <button
+                      onClick={() => syncBackendData()}
+                      style={{ background:"none", border:`1px solid ${C.border2}`, borderRadius:4, color:C.muted, fontSize:9, padding:"2px 8px", cursor:"pointer", fontFamily:"'JetBrains Mono', monospace" }}
+                    >
+                      ↻ REFRESH
+                    </button>
+                  </div>
                   <div style={{ maxHeight:280, overflowY:"auto" }}>
-                    {agentLogs.slice(0,15).map((l,i)=>(
-                      <div key={i} style={{ display:"flex", gap:8, padding:"5px 0", borderBottom:`1px solid ${C.border}`, fontSize:11 }}>
+                    {agentLogs.slice(0,25).map((l,i)=>(
+                      <div key={l.id || i} style={{ display:"flex", gap:8, padding:"5px 0", borderBottom:`1px solid ${C.border}`, fontSize:11 }}>
                         <span style={{ color:C.muted, flexShrink:0 }}>{l.ts}</span>
                         <span style={{ color:l.color, flexShrink:0, minWidth:120 }}>{l.agent}</span>
                         <span style={{ color:C.text }}>{l.msg}</span>
                       </div>
                     ))}
-                    {agentLogs.length===0&&<div style={{ color:C.muted, padding:20, textAlign:"center" }}>Waiting for agent activity...</div>}
+                    {agentLogs.length===0&&<div style={{ color:C.muted, padding:20, textAlign:"center" }}>No persisted SIEM logs yet. Ingest events via /api/logs/ingest.</div>}
                   </div>
                 </Card>
               </div>
@@ -1223,7 +1328,7 @@ export default function ContexaSOC() {
                         <span style={{ color:C.orange, fontSize:11 }}>{rnd(0.5,0.99).toFixed(3)}</span>
                         <span style={{ color:C.green, fontSize:11 }}>{(rnd(70,99)).toFixed(1)}%</span>
                         <span style={{ color:C.muted, fontSize:10 }}>{t.agent?.split(" ")[0]}</span>
-                        <button onClick={(e)=>{e.stopPropagation();handleAgentDiscussion(`${t.type} attack from ${t.src} — ${t.severity}`);}} style={{ background:C.accent+"22", border:`1px solid ${C.accent}44`, borderRadius:3, color:C.accent, padding:"2px 8px", fontSize:9, cursor:"pointer", fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace", letterSpacing:1 }}>DISCUSS</button>
+                        <button onClick={(e)=>{e.stopPropagation();handleAgentDiscussion(`${t.type} attack from ${t.src} — ${t.severity}`, t.id);}} style={{ background:C.accent+"22", border:`1px solid ${C.accent}44`, borderRadius:3, color:C.accent, padding:"2px 8px", fontSize:9, cursor:"pointer", fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace", letterSpacing:1 }}>DISCUSS</button>
                       </div>
                     ))}
                   </div>
@@ -1342,39 +1447,41 @@ export default function ContexaSOC() {
                     <span style={{ display:"flex", alignItems:"center", gap:4, fontSize:10, color:C.muted }}><span style={{ color:C.green }}>●</span> Healthy node</span>
                     <span style={{ display:"flex", alignItems:"center", gap:4, fontSize:10, color:C.muted }}><span style={{ color:C.red }}>●</span> Compromised node</span>
                   </div>
-                  <TopologyCanvas threats={threats} />
+                  <TopologyCanvas nodes={twinGraph.nodes} edges={twinGraph.edges} threats={threats} />
                 </Card>
                 <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
                   <Card>
-                    <Label color={C.orange}>ATTACK PATH ANALYSIS</Label>
-                    {[
-                      { path:"Internet → Firewall → Web-01 → DB Primary", risk:"HIGH", hops:3 },
-                      { path:"Internet → Firewall → Admin Host", risk:"CRITICAL", hops:2 },
-                      { path:"Web-02 → Internal Net → DB Replica", risk:"MEDIUM", hops:2 },
-                    ].map((p,i)=>(
-                      <div key={i} style={{ marginBottom:8, padding:"8px 10px", background:C.surface, borderRadius:4, borderLeft:`2px solid ${p.risk==="CRITICAL"?C.red:p.risk==="HIGH"?C.orange:C.yellow}` }}>
-                        <Badge label={p.risk} color={p.risk==="CRITICAL"?C.red:p.risk==="HIGH"?C.orange:C.yellow} />
-                        <div style={{ color:C.muted, fontSize:10, marginTop:4, lineHeight:1.5 }}>{p.path}</div>
-                        <div style={{ color:C.dim, fontSize:10 }}>{p.hops} hops</div>
+                    <Label color={C.orange}>TOPOLOGY SUMMARY</Label>
+                    <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8, marginBottom:8 }}>
+                      <div style={{ padding:"8px 10px", background:C.surface, borderRadius:4 }}>
+                        <div style={{ color:C.muted, fontSize:9 }}>NODES</div>
+                        <div style={{ color:C.cyan, fontSize:16, fontWeight:700 }}>{twinGraph.nodes.length}</div>
                       </div>
-                    ))}
+                      <div style={{ padding:"8px 10px", background:C.surface, borderRadius:4 }}>
+                        <div style={{ color:C.muted, fontSize:9 }}>EDGES</div>
+                        <div style={{ color:C.purple, fontSize:16, fontWeight:700 }}>{twinGraph.edges.length}</div>
+                      </div>
+                    </div>
+                    <div style={{ color:C.muted, fontSize:10 }}>
+                      Source: {twinGraph.source || "hydrated backend graph"} · Vulnerabilities tracked: {twinGraph.stats?.total_vulnerabilities ?? 0}
+                    </div>
                   </Card>
                   <Card>
-                    <Label color={C.purple}>NODE STATUS</Label>
-                    {[
-                      { node:"Firewall", status:"HEALTHY", load:"12%" },
-                      { node:"Web-01", status:"ALERT", load:"94%" },
-                      { node:"DB Primary", status:"HEALTHY", load:"67%" },
-                      { node:"Admin Host", status:"ISOLATED", load:"—" },
-                    ].map(n=>(
-                      <div key={n.node} style={{ display:"flex", justifyContent:"space-between", padding:"5px 0", borderBottom:`1px solid ${C.border}` }}>
-                        <span style={{ color:C.text, fontSize:12 }}>{n.node}</span>
-                        <div style={{ display:"flex", gap:8, alignItems:"center" }}>
-                          <span style={{ color:C.muted, fontSize:10 }}>{n.load}</span>
-                          <Badge label={n.status} color={n.status==="HEALTHY"?C.green:n.status==="ISOLATED"?C.orange:C.red} />
+                    <Label color={C.purple}>NODE INVENTORY ({twinGraph.nodes.length})</Label>
+                    <div style={{ maxHeight:260, overflowY:"auto" }}>
+                      {twinGraph.nodes.slice(0,12).map((n)=>(
+                        <div key={n.id} style={{ display:"flex", justifyContent:"space-between", padding:"5px 0", borderBottom:`1px solid ${C.border}` }}>
+                          <span style={{ color:C.text, fontSize:11 }}>{n.name || n.id}</span>
+                          <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                            <span style={{ color:C.muted, fontSize:10 }}>{n.zone || "internal"}</span>
+                            <Badge label={String(n.criticality || "medium").toUpperCase()} color={n.criticality==="critical"?C.red:n.criticality==="high"?C.orange:C.green} />
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                      {twinGraph.nodes.length===0 && (
+                        <div style={{ color:C.muted, fontSize:11, padding:8 }}>No nodes loaded from /api/twin/export.</div>
+                      )}
+                    </div>
                   </Card>
                 </div>
               </div>
@@ -1534,11 +1641,16 @@ export default function ContexaSOC() {
                       onClick={async () => {
                         try {
                           const res = await playbooksApi.list();
-                          const targetPb = res?.[0]?.id || "1";
-                          await playbooksApi.execute(targetPb, { target: pb.name });
+                          const targetPb = res?.[0]?.id;
+                          if (!targetPb) {
+                            throw new Error("No playbooks available to execute.");
+                          }
+                          await playbooksApi.execute(targetPb, {
+                            parameters: { target: pb.name },
+                          });
                           alert(`Playbook "${pb.name}" executed successfully! Audit ledger entry created.`);
                         } catch (err) {
-                          alert(`Execution triggered for ${pb.name}`);
+                          alert(`Failed to execute playbook "${pb.name}": ${err?.message || "Unknown error"}`);
                         }
                       }}
                       style={{
