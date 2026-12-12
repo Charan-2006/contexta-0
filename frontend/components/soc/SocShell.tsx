@@ -1,0 +1,240 @@
+"use client";
+
+import type { ReactNode } from "react";
+import type { MlHealth } from "@/lib/api";
+import { Badge, MiniBar, Pulse } from "./SocPrimitives";
+import { C, type NavItem, type NavTabId } from "./types";
+
+interface SocShellProps {
+  navItems: NavItem[];
+  page: NavTabId;
+  onSelectPage: (id: NavTabId) => void;
+  activeThreats: number;
+  critCount: number;
+  bwvsScore: number;
+  running: boolean;
+  onToggleRunning: () => void;
+  mlHealth: MlHealth | null;
+  mlStatusColor: string;
+  onLogout: () => void;
+  children: ReactNode;
+}
+
+export default function SocShell({
+  navItems,
+  page,
+  onSelectPage,
+  activeThreats,
+  critCount,
+  bwvsScore,
+  running,
+  onToggleRunning,
+  mlHealth,
+  mlStatusColor,
+  onLogout,
+  children,
+}: SocShellProps) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        height: "100vh",
+        background: C.bg,
+        color: C.text,
+        fontFamily: "'Inter','Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif",
+        fontSize: 13,
+        overflow: "hidden",
+      }}
+    >
+      <style>{`
+        @keyframes ctxPing{0%{transform:scale(1);opacity:0.4}100%{transform:scale(2.8);opacity:0}}
+        @keyframes ctxFade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+        @keyframes ctxDotBounce{0%,80%,100%{transform:scale(0.4);opacity:0.3}40%{transform:scale(1);opacity:1}}
+        @keyframes ctxScan{0%{top:-5%}100%{top:105%}}
+        ::-webkit-scrollbar{width:3px;background:transparent}
+        ::-webkit-scrollbar-thumb{background:rgba(99,102,241,0.45);border-radius:2px}
+        .ctx-nav:hover{background:#0f0f22!important;color:#fff!important}
+        .ctx-row:hover{background:#0d0d20!important;cursor:pointer}
+        .ctx-card-hover{transition:all 0.3s cubic-bezier(0.4, 0, 0.2, 1)}
+        .ctx-card-hover:hover{border-color:rgba(34,211,238,0.6)!important;filter:brightness(1.06);transform:translateY(-4px);box-shadow:0 12px 24px rgba(0,0,0,0.5), 0 0 20px rgba(34,211,238,0.1)!important;transition:all 0.3s cubic-bezier(0.4, 0, 0.2, 1);z-index:10}
+      `}</style>
+
+      {/* SIDEBAR */}
+      <div
+        style={{
+          width: 220,
+          background: C.surface,
+          borderRight: `1px solid ${C.border}`,
+          display: "flex",
+          flexDirection: "column",
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ padding: "20px 16px 16px", borderBottom: `1px solid ${C.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+            <div
+              style={{
+                width: 32,
+                height: 32,
+                background: `linear-gradient(135deg,${C.accent},${C.purple})`,
+                borderRadius: 8,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: 16,
+              }}
+            >
+              ⬡
+            </div>
+            <div>
+              <div style={{ color: "#fff", fontWeight: 700, fontSize: 15, letterSpacing: 2 }}>CONTEXA</div>
+              <div style={{ color: C.muted, fontSize: 9, letterSpacing: 1 }}>ENTERPRISE SOC</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 10 }}>
+            <Pulse color={C.green} />
+            <span style={{ color: C.green, fontSize: 10, letterSpacing: 1 }}>ALL SYSTEMS OPERATIONAL</span>
+          </div>
+        </div>
+
+        <nav style={{ flex: 1, padding: "8px 0", overflowY: "auto" }}>
+          {navItems.map((n) => (
+            <button
+              key={n.id}
+              className="ctx-nav"
+              onClick={() => onSelectPage(n.id)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                width: "100%",
+                padding: "10px 16px",
+                background: page === n.id ? `${C.accent}11` : "none",
+                border: "none",
+                borderLeft: page === n.id ? `2px solid ${C.accent}` : "2px solid transparent",
+                color: page === n.id ? "#fff" : C.muted,
+                cursor: "pointer",
+                textAlign: "left",
+                fontSize: 12,
+                letterSpacing: 1,
+                transition: "all 0.15s",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 14,
+                  color: page === n.id ? C.accent : C.muted,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 16,
+                  height: 16,
+                  flexShrink: 0,
+                }}
+              >
+                {n.icon}
+              </span>
+              {n.label}
+            </button>
+          ))}
+        </nav>
+
+        <div style={{ padding: 16, borderTop: `1px solid ${C.border}` }}>
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
+              <span style={{ color: C.muted, fontSize: 10 }}>Threat Load</span>
+              <span style={{ color: C.red, fontSize: 10 }}>{activeThreats} active</span>
+            </div>
+            <MiniBar value={activeThreats} max={50} color={C.red} />
+          </div>
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
+              <span style={{ color: C.muted, fontSize: 10 }}>BWVS Risk</span>
+              <span style={{ color: bwvsScore >= 7 ? C.red : C.yellow, fontSize: 10 }}>{bwvsScore}/10</span>
+            </div>
+            <MiniBar value={bwvsScore} max={10} color={bwvsScore >= 7 ? C.red : C.yellow} />
+          </div>
+          <button
+            onClick={onToggleRunning}
+            style={{
+              marginTop: 12,
+              width: "100%",
+              background: "none",
+              border: `1px solid ${running ? C.red : C.green}`,
+              borderRadius: 4,
+              color: running ? C.red : C.green,
+              padding: "5px 0",
+              fontSize: 10,
+              letterSpacing: 2,
+              cursor: "pointer",
+              fontFamily: "'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace",
+            }}
+          >
+            {running ? "■ PAUSE FEED" : "▶ RESUME FEED"}
+          </button>
+        </div>
+      </div>
+
+      {/* MAIN CONTENT */}
+      <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
+        <div
+          style={{
+            background: C.surface,
+            borderBottom: `1px solid ${C.border}`,
+            padding: "10px 24px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexShrink: 0,
+            position: "sticky",
+            top: 0,
+            zIndex: 50,
+          }}
+        >
+          <div>
+            <div style={{ color: "#fff", fontSize: 14, fontWeight: 700, letterSpacing: 2 }}>
+              {navItems.find((n) => n.id === page)?.label.toUpperCase()}
+            </div>
+            <div style={{ color: C.muted, fontSize: 10 }}>{new Date().toLocaleString()} · Contexa v3.1.0</div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {critCount > 0 && <Badge label={`${critCount} CRITICAL`} color={C.red} />}
+            <Badge label={`BWVS ${bwvsScore}`} color={bwvsScore >= 7 ? C.red : C.yellow} />
+            <Badge label={mlHealth ? `ML ${mlHealth.status}` : "ML CHECK"} color={mlStatusColor} />
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                marginLeft: 8,
+                paddingLeft: 8,
+                borderLeft: `1px solid ${C.border}`,
+              }}
+            >
+              <span style={{ color: C.muted, fontSize: 10, fontFamily: "monospace" }}>Operator</span>
+              <button
+                onClick={onLogout}
+                style={{
+                  background: "rgba(239,68,68,0.15)",
+                  border: "1px solid rgba(239,68,68,0.4)",
+                  color: "#EF4444",
+                  borderRadius: 4,
+                  padding: "4px 8px",
+                  fontSize: 10,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                LOGOUT
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ padding: 24, flex: 1, animation: "ctxFade 0.3s ease" }} key={page}>
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
