@@ -15,7 +15,7 @@ import ActionsView from "@/components/ActionsView";
 import ReportsView from "@/components/ReportsView";
 import ExecutiveView from "@/components/ExecutiveView";
 import SettingsView from "@/components/SettingsView";
-import { authApi, apiClient, incidentsApi, ledgerApi, risksApi, playbooksApi, agentsApi, logsApi, reportsApi, twinApi, isPersistedIncidentId, AGENT_TYPES } from "@/lib/api";
+import { authApi, apiClient, incidentsApi, ledgerApi, risksApi, playbooksApi, agentsApi, logsApi, reportsApi, twinApi, mlApi, isPersistedIncidentId, AGENT_TYPES } from "@/lib/api";
 
 // ─── PALETTE & CONSTANTS ───────────────────────────────────────────────────
 const C = {
@@ -58,10 +58,6 @@ const NAV_ITEMS = [
   { id:"settings",   icon: <SettingsIcon size={14} />, label:"Settings" },
 ];
 
-const rnd = (a,b) => Math.random()*(b-a)+a;
-const rndInt = (a,b) => Math.floor(rnd(a,b));
-const rndPick = arr => arr[rndInt(0,arr.length)];
-
 const ATTACK_TYPES = ["DDoS","BruteForce","SQLi","PortScan","Bot","Infiltration","Ransomware","Phishing"];
 const SEVERITIES = ["CRITICAL","HIGH","MEDIUM","LOW"];
 const SEV_COLORS = { CRITICAL:C.red, HIGH:C.warning, MEDIUM:C.blue, LOW:C.green };
@@ -75,29 +71,7 @@ const AGENTS = [
   { id:"risk",     name:"Business Risk Scorer",   role:"BWVS Calculation",         color:C.blue,   status:"ACTIVE" },
 ];
 
-const STATIC_ML_HEALTH = {
-  status: "PENDING INTEGRATION",
-  modelVersion: "TBD",
-  accuracy: 92.8,
-  f1Score: 92.4,
-  auc: 96.7,
-  drift: 8.0,
-  note: "Static preview metrics. Live ML telemetry will be wired once the model service is connected.",
-};
-
-const MODEL_HEALTH_SERIES = {
-  accuracy: [89.4, 90.1, 91.3, 91.9, 92.8],
-  f1Score: [88.9, 90.0, 90.9, 91.8, 92.4],
-  auc: [94.8, 95.4, 95.9, 96.3, 96.7],
-  drift: [6.2, 7.0, 7.7, 8.1, 8.0],
-};
-
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-
-const normalizePct = (value) => {
-  if (typeof value !== "number" || Number.isNaN(value)) return null;
-  return value <= 1 ? value * 100 : value;
-};
 
 // ─── REUSABLE UI ──────────────────────────────────────────────────────────
 function Card({ children, style={}, glow }) {
@@ -137,161 +111,73 @@ function MiniBar({ value, max=10, color=C.accent, height=5 }) {
   );
 }
 
-function TinyMetricGraph({ points, color, max=100, invert=false }) {
-  const w = 240;
-  const h = 56;
-  const pad = 6;
-  const usableW = w - pad * 2;
-  const usableH = h - pad * 2;
-  const step = points.length > 1 ? usableW / (points.length - 1) : usableW;
+// ─── REAL ML MODELS (GET /api/ml/health) ─────────────────────────────────
+// Every number shown comes from backend/ml/artifacts/model_metadata.json: held-out
+// test metrics recorded at training time. Nothing is simulated or extrapolated.
+const ML_METRIC_LABELS = [
+  ["accuracy", "Accuracy"],
+  ["f1_weighted", "F1 (weighted)"],
+  ["roc_auc_ovr", "ROC-AUC (OvR)"],
+  ["roc_auc", "ROC-AUC"],
+  ["pr_auc", "PR-AUC"],
+  ["f1_binary", "F1"],
+  ["precision_binary", "Precision"],
+  ["recall_binary", "Recall"],
+  ["false_positive_rate", "False-positive rate"],
+];
+const ML_MODEL_COLORS = { intrusion_xgb: C.green, anomaly_iforest: C.orange, vuln_exploit_gb: C.purple };
+const ML_MODEL_SHORT = {
+  intrusion_xgb: "XGBOOST INTRUSION",
+  anomaly_iforest: "ISOLATION FOREST",
+  vuln_exploit_gb: "VULN EXPLOITABILITY",
+};
+const ML_HEADLINE_METRIC = { intrusion_xgb: "accuracy", anomaly_iforest: "roc_auc", vuln_exploit_gb: "roc_auc" };
 
-  const normalize = (value) => {
-    const clamped = Math.max(0, Math.min(max, value));
-    const ratio = clamped / max;
-    return invert ? ratio : 1 - ratio;
-  };
+const fmtPct = (v) => (typeof v === "number" ? `${(v * 100).toFixed(2)}%` : "—");
+const fmtInt = (v) => (typeof v === "number" ? v.toLocaleString() : "—");
 
-  const coords = points.map((v, i) => {
-    const x = pad + i * step;
-    const y = pad + normalize(v) * usableH;
-    return `${x},${y}`;
-  });
-
-  const line = coords.join(" ");
-  const area = `${pad},${h - pad} ${line} ${pad + usableW},${h - pad}`;
-
+function MlModelsPanel({ health, error, compact = false }) {
+  if (error && !health) {
+    return (
+      <div style={{ color:C.yellow, fontSize:11, lineHeight:1.5 }}>
+        ML service unreachable — no model metrics to show. ({error})
+      </div>
+    );
+  }
+  if (!health) {
+    return <div style={{ color:C.muted, fontSize:11 }}>Loading model telemetry…</div>;
+  }
   return (
-    <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ display:"block" }}>
-      {[0.25, 0.5, 0.75].map((p) => (
-        <line
-          key={p}
-          x1={pad}
-          y1={pad + usableH * p}
-          x2={pad + usableW}
-          y2={pad + usableH * p}
-          stroke={C.border2}
-          strokeWidth="1"
-          opacity="0.7"
-        />
-      ))}
-      <polygon points={area} fill={color} opacity="0.14" />
-      <polyline points={line} fill="none" stroke={color} strokeWidth="2" />
-      {coords.map((pt, i) => {
-        const [x, y] = pt.split(",");
-        const isLast = i === coords.length - 1;
+    <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+      {(health.models || []).map((m) => {
+        const color = ML_MODEL_COLORS[m.key] || C.cyan;
+        const metrics = ML_METRIC_LABELS.filter(([k]) => typeof m[k] === "number");
         return (
-          <circle
-            key={`${pt}-${i}`}
-            cx={x}
-            cy={y}
-            r={isLast ? 3.4 : 2.2}
-            fill={color}
-            opacity={isLast ? 1 : 0.85}
-          />
+          <div key={m.key} style={{ padding:"8px 10px", background:C.surface, borderRadius:4, borderLeft:`2px solid ${color}` }}>
+            <div style={{ display:"flex", justifyContent:"space-between", gap:8, alignItems:"center" }}>
+              <span style={{ color, fontSize:12 }}>{m.name || m.key}</span>
+              <Badge label={m.loaded ? "LOADED" : "NOT LOADED"} color={m.loaded ? C.green : C.red} />
+            </div>
+            <div style={{ color:C.muted, fontSize:10, marginTop:2 }}>
+              {m.dataset || "dataset unknown"} · train {fmtInt(m.train_rows)} · test {fmtInt(m.test_rows)}
+            </div>
+            {m.load_error && <div style={{ color:C.red, fontSize:10, marginTop:2 }}>{m.load_error}</div>}
+            {metrics.length > 0 && (
+              <div style={{ display:"grid", gridTemplateColumns: compact ? "1fr 1fr" : "1fr 1fr 1fr", gap:"2px 10px", marginTop:6 }}>
+                {metrics.map(([k, label]) => (
+                  <div key={k} style={{ display:"flex", justifyContent:"space-between", gap:6 }}>
+                    <span style={{ color:C.muted, fontSize:10 }}>{label}</span>
+                    <span style={{ color:C.text, fontSize:10, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>{fmtPct(m[k])}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         );
       })}
-    </svg>
-  );
-}
-
-function ModelMetricGraph({ label, value, color, series, invert=false }) {
-  return (
-    <div style={{ background:C.surface, border:`1px solid ${color}33`, borderRadius:6, padding:"8px 10px" }}>
-      <div style={{ display:"flex", justifyContent:"space-between", marginBottom:6 }}>
-        <span style={{ color:C.muted, fontSize:10 }}>{label}</span>
-        <span style={{ color, fontSize:10, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>{value}%</span>
-      </div>
-      <TinyMetricGraph points={series} color={color} max={100} invert={invert} />
-    </div>
-  );
-}
-
-function MetricSparkCard({ label, value, color, series, invert=false }) {
-  return (
-    <div style={{ background:C.surface, border:`1px solid ${color}44`, borderRadius:8, padding:"10px 12px", boxShadow:`0 0 18px ${color}14` }}>
-      <div style={{ color:C.text, fontSize:12, marginBottom:6 }}>{label}</div>
-      <div style={{ color, fontSize:22, fontWeight:700, lineHeight:1, marginBottom:8, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>
-        {value.toFixed(2)}%
-      </div>
-      <TinyMetricGraph points={series} color={color} max={100} invert={invert} />
-    </div>
-  );
-}
-
-function DriftGaugeCard({ value }) {
-  const gaugeColor = value <= 10 ? C.green : value <= 20 ? C.yellow : C.orange;
-  const pct = clamp(value, 0, 100) / 100;
-  const cx = 64;
-  const cy = 64;
-  const r = 46;
-
-  const polar = (p) => {
-    const angle = Math.PI * (1 - p);
-    return { x: cx + r * Math.cos(angle), y: cy - r * Math.sin(angle) };
-  };
-
-  const start = polar(0);
-  const end = polar(pct);
-  const largeArc = pct > 0.5 ? 1 : 0;
-
-  return (
-    <div style={{ background:C.surface, border:`1px solid ${gaugeColor}44`, borderRadius:8, padding:"10px 12px", boxShadow:`0 0 18px ${gaugeColor}14`, display:"flex", flexDirection:"column", justifyContent:"space-between" }}>
-      <div style={{ color:C.text, fontSize:12, marginBottom:4 }}>Feature Drift</div>
-      <div style={{ display:"flex", justifyContent:"center" }}>
-        <svg width="128" height="86" viewBox="0 0 128 86">
-          <path
-            d={`M ${polar(0).x} ${polar(0).y} A ${r} ${r} 0 1 1 ${polar(1).x} ${polar(1).y}`}
-            fill="none"
-            stroke={C.border2}
-            strokeWidth="10"
-            strokeLinecap="round"
-            opacity="0.8"
-          />
-          <path
-            d={`M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 1 ${end.x} ${end.y}`}
-            fill="none"
-            stroke={gaugeColor}
-            strokeWidth="10"
-            strokeLinecap="round"
-            style={{ filter:`drop-shadow(0 0 8px ${gaugeColor})` }}
-          />
-          <text x={64} y={58} textAnchor="middle" fill={gaugeColor} fontSize="18" fontWeight="700" fontFamily="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace">
-            {value.toFixed(1)}%
-          </text>
-        </svg>
-      </div>
-      <div style={{ color:C.muted, fontSize:10, textAlign:"center" }}>Lower is better</div>
-    </div>
-  );
-}
-
-function DriftBarsCard({ value }) {
-  const labels = ["A1", "A2", "A3", "A4", "B5", "A8", "A10"];
-  const base = [180, 115, 58, 43, 37, 31, 28];
-  const severity = clamp(value / 20, 0.2, 1.2);
-  const bars = base.map((b, i) => Math.max(10, Math.round(b * (1 - i * 0.04) * severity)));
-  const maxBar = Math.max(...bars, 1);
-
-  return (
-    <div style={{ background:C.surface, border:`1px solid ${C.accent}33`, borderRadius:8, padding:"10px 12px" }}>
-      <div style={{ color:C.text, fontSize:12 }}>Data Drift (Categorical)</div>
-      <div style={{ color:C.muted, fontSize:10, marginBottom:6 }}>Top drifted categories</div>
-      <div style={{ display:"grid", gridTemplateColumns:`repeat(${labels.length}, 1fr)`, alignItems:"end", gap:6, height:92, borderBottom:`1px solid ${C.border2}`, paddingBottom:6 }}>
-        {bars.map((b, i) => (
-          <div key={labels[i]} style={{ display:"flex", flexDirection:"column", alignItems:"center", gap:4 }}>
-            <div
-              style={{
-                width:"100%",
-                maxWidth:28,
-                height:`${Math.max(6, Math.round((b / maxBar) * 78))}px`,
-                background:`linear-gradient(180deg, ${C.accent}, ${C.purple})`,
-                borderRadius:3,
-                boxShadow:`0 0 10px ${C.accent}33`,
-              }}
-            />
-            <span style={{ color:C.muted, fontSize:9 }}>{labels[i]}</span>
-          </div>
-        ))}
+      <div style={{ color:C.dim, fontSize:10, lineHeight:1.5 }}>
+        Held-out test metrics recorded at training time{health.trained_at ? ` (${new Date(health.trained_at).toLocaleString()})` : ""}.
+        Live drift monitoring: {health.drift_monitoring || "not implemented"}.
       </div>
     </div>
   );
@@ -734,12 +620,9 @@ export default function ContexaSOC() {
   const [discussionRisk, setDiscussionRisk] = useState("");
   const [discussionMessages, setDiscussionMessages] = useState([]);
   const [discussionLoading, setDiscussionLoading] = useState(false);
-  const [modelHealthLive, setModelHealthLive] = useState(false);
-  const [modelHealth, setModelHealth] = useState({
-    ...STATIC_ML_HEALTH,
-    source: "SIMULATED",
-  });
-  const [modelHealthSeries, setModelHealthSeries] = useState(MODEL_HEALTH_SERIES);
+  // Real ML telemetry from GET /api/ml/health (null until first response).
+  const [mlHealth, setMlHealth] = useState(null);
+  const [mlHealthError, setMlHealthError] = useState(null);
 
   const formatMetricDuration = (seconds) => {
     if (seconds === null || seconds === undefined || Number.isNaN(seconds)) return "N/A";
@@ -969,109 +852,31 @@ export default function ContexaSOC() {
     fetchCVEs();
   },[]);
 
-  // Poll model health endpoint. Falls back to simulated mode if endpoint is unavailable.
+  // Poll real ML telemetry. Metrics are static held-out numbers from training;
+  // polling only refreshes load status and the predictions-served counter.
+  // If the API is unreachable we show that — never simulated numbers.
   useEffect(() => {
     let cancelled = false;
-    const endpoint = process.env.NEXT_PUBLIC_MODEL_HEALTH_API || "http://localhost:8000/api/ml/health";
-
-    const readSeries = (series, fallback) => {
-      if (!Array.isArray(series) || series.length === 0) return fallback;
-      const normalized = series
-        .map((v) => normalizePct(v))
-        .filter((v) => typeof v === "number")
-        .map((v) => +clamp(v, 0, 100).toFixed(2));
-      return normalized.length > 0 ? normalized.slice(-5) : fallback;
-    };
-
-    const pollModelHealth = async () => {
+    const pollMlHealth = async () => {
       try {
-        const res = await fetch(endpoint, { cache: "no-store" });
-        if (!res.ok) throw new Error(`Model health endpoint returned ${res.status}`);
-
-        const data = await res.json();
-        const accuracy = normalizePct(data?.accuracy);
-        const f1Score = normalizePct(data?.f1Score ?? data?.f1 ?? data?.f1_score);
-        const auc = normalizePct(data?.auc ?? data?.aucRoc ?? data?.auc_roc);
-        const drift = normalizePct(data?.drift ?? data?.featureDrift ?? data?.feature_drift);
-
-        if ([accuracy, f1Score, auc, drift].some((v) => v === null)) {
-          throw new Error("Model health payload missing required metrics");
-        }
-
-        const nextAccuracy = +clamp(accuracy, 0, 100).toFixed(2);
-        const nextF1 = +clamp(f1Score, 0, 100).toFixed(2);
-        const nextAuc = +clamp(auc, 0, 100).toFixed(2);
-        const nextDrift = +clamp(drift, 0, 100).toFixed(2);
-
+        const data = await mlApi.health();
         if (cancelled) return;
-
-        setModelHealthLive(true);
-        setModelHealth({
-          status: data?.status || "LIVE",
-          modelVersion: data?.modelVersion || data?.model_version || "LIVE",
-          accuracy: nextAccuracy,
-          f1Score: nextF1,
-          auc: nextAuc,
-          drift: nextDrift,
-          note: data?.note || "Live model telemetry from backend endpoint.",
-          source: "API",
-        });
-
-        setModelHealthSeries((prev) => ({
-          accuracy: readSeries(data?.series?.accuracy, [...prev.accuracy.slice(-4), nextAccuracy]),
-          f1Score: readSeries(data?.series?.f1Score || data?.series?.f1 || data?.series?.f1_score, [...prev.f1Score.slice(-4), nextF1]),
-          auc: readSeries(data?.series?.auc || data?.series?.aucRoc || data?.series?.auc_roc, [...prev.auc.slice(-4), nextAuc]),
-          drift: readSeries(data?.series?.drift || data?.series?.featureDrift || data?.series?.feature_drift, [...prev.drift.slice(-4), nextDrift]),
-        }));
-      } catch {
-        if (!cancelled) setModelHealthLive(false);
+        setMlHealth(data);
+        setMlHealthError(null);
+      } catch (e) {
+        if (!cancelled) setMlHealthError(e?.message || "ML health endpoint unreachable");
       }
     };
-
-    pollModelHealth();
-    const timer = setInterval(pollModelHealth, 10000);
+    pollMlHealth();
+    const timer = setInterval(pollMlHealth, 30000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
   }, []);
 
-  // Simulated movement for model metrics until real ML endpoint is connected.
-  useEffect(() => {
-    if (modelHealthLive) return;
-
-    const nudge = (value, min, max, step) => +clamp(value + rnd(-step, step), min, max).toFixed(2);
-
-    const timer = setInterval(() => {
-      setModelHealth((prev) => {
-        const accuracy = nudge(prev.accuracy, 86, 97, 0.35);
-        const f1Score = nudge(prev.f1Score, 85, 96, 0.4);
-        const auc = nudge(prev.auc, 92, 99, 0.28);
-        const drift = nudge(prev.drift, 3, 18, 0.55);
-
-        setModelHealthSeries((seriesPrev) => ({
-          accuracy: [...seriesPrev.accuracy.slice(-4), accuracy],
-          f1Score: [...seriesPrev.f1Score.slice(-4), f1Score],
-          auc: [...seriesPrev.auc.slice(-4), auc],
-          drift: [...seriesPrev.drift.slice(-4), drift],
-        }));
-
-        return {
-          ...prev,
-          status: "SIMULATED LIVE",
-          modelVersion: prev.modelVersion || "TBD",
-          accuracy,
-          f1Score,
-          auc,
-          drift,
-          note: "Simulated live telemetry active. Auto-switches to real backend model metrics when endpoint is available.",
-          source: "SIMULATED",
-        };
-      });
-    }, 1800);
-
-    return () => clearInterval(timer);
-  }, [modelHealthLive]);
+  const mlModelsByKey = Object.fromEntries((mlHealth?.models || []).map((m) => [m.key, m]));
+  const mlStatusColor = mlHealth?.status === "HEALTHY" ? C.green : mlHealth ? C.yellow : (mlHealthError ? C.red : C.muted);
 
   const critCount = threats.filter(t=>t.severity==="CRITICAL").length;
   const activeThreats = threats.filter(t=>t.status!=="RESOLVED").length;
@@ -1303,10 +1108,26 @@ export default function ContexaSOC() {
           {page==="sentinel" && (
             <div style={{ height: "calc(100vh - 120px)", display: "flex", flexDirection: "column" }}>
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr", gap:12, marginBottom:20 }}>
-                <StatBox label="AUTOENCODER" value="ACTIVE" sub="Anomaly baseline layer" color={C.purple} />
-                <StatBox label="LSTM LAYER" value="ACTIVE" sub="Temporal pattern detection" color={C.cyan} />
-                <StatBox label="ISOLATION FOREST" value="ACTIVE" sub="Outlier isolation scoring" color={C.orange} />
-                <StatBox label="XGBOOST" value="89.47%" sub="Classification accuracy" color={C.green} />
+                {["intrusion_xgb", "anomaly_iforest", "vuln_exploit_gb"].map((key) => {
+                  const m = mlModelsByKey[key];
+                  const metric = ML_HEADLINE_METRIC[key];
+                  const metricLabel = (ML_METRIC_LABELS.find(([k]) => k === metric) || [metric, metric])[1];
+                  return (
+                    <StatBox
+                      key={key}
+                      label={ML_MODEL_SHORT[key]}
+                      value={m ? (m.loaded ? fmtPct(m[metric]) : "NOT LOADED") : (mlHealthError ? "OFFLINE" : "…")}
+                      sub={m ? `${metricLabel} · held-out test` : "Loading model telemetry"}
+                      color={m && !m.loaded ? C.red : (ML_MODEL_COLORS[key] || C.cyan)}
+                    />
+                  );
+                })}
+                <StatBox
+                  label="ML SERVICE"
+                  value={mlHealth ? mlHealth.status : (mlHealthError ? "UNREACHABLE" : "…")}
+                  sub={mlHealth ? `${mlHealth.models_loaded}/${mlHealth.models_expected} models · ${fmtInt(mlHealth.predictions_served)} predictions served` : "GET /api/ml/health"}
+                  color={mlStatusColor}
+                />
               </div>
               <div style={{ display:"grid", gridTemplateColumns:"2fr 1fr", gap:16, flex: 1, minHeight: 0 }}>
                 <Card glow={C.red} style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -1325,8 +1146,9 @@ export default function ContexaSOC() {
                           <span style={{ color:C.muted, fontSize:10 }}>{t.src}</span>
                           <AssetRiskBadge assetId={t.src} />
                         </span>
-                        <span style={{ color:C.orange, fontSize:11 }}>{rnd(0.5,0.99).toFixed(3)}</span>
-                        <span style={{ color:C.green, fontSize:11 }}>{(rnd(70,99)).toFixed(1)}%</span>
+                        {/* Incidents carry no flow features, so there is no per-row model score to show. */}
+                        <span style={{ color:C.dim, fontSize:11 }} title="No network-flow features attached to this incident">n/a</span>
+                        <span style={{ color:C.dim, fontSize:11 }} title="No network-flow features attached to this incident">n/a</span>
                         <span style={{ color:C.muted, fontSize:10 }}>{t.agent?.split(" ")[0]}</span>
                         <button onClick={(e)=>{e.stopPropagation();handleAgentDiscussion(`${t.type} attack from ${t.src} — ${t.severity}`, t.id);}} style={{ background:C.accent+"22", border:`1px solid ${C.accent}44`, borderRadius:3, color:C.accent, padding:"2px 8px", fontSize:9, cursor:"pointer", fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace", letterSpacing:1 }}>DISCUSS</button>
                       </div>
@@ -1335,21 +1157,8 @@ export default function ContexaSOC() {
                 </Card>
                 <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
                   <Card glow={C.purple}>
-                    <Label color={C.purple}>MODEL ENSEMBLE STATUS</Label>
-                    {[
-                      { name:"Autoencoder", acc:"88.40%", type:"Unsupervised", color:C.purple },
-                      { name:"LSTM (seq-60)", acc:"87.91%", type:"Temporal", color:C.cyan },
-                      { name:"Isolation Forest", acc:"86.63%", type:"Outlier Detection", color:C.orange },
-                      { name:"XGBoost", acc:"89.47%", type:"Supervised", color:C.green },
-                    ].map(m=>(
-                      <div key={m.name} style={{ marginBottom:8, padding:"7px 10px", background:C.surface, borderRadius:4, borderLeft:`2px solid ${m.color}` }}>
-                        <div style={{ display:"flex", justifyContent:"space-between" }}>
-                          <span style={{ color:m.color, fontSize:12 }}>{m.name}</span>
-                          <span style={{ color:C.green, fontSize:11 }}>{m.acc}</span>
-                        </div>
-                        <span style={{ color:C.muted, fontSize:10 }}>{m.type}</span>
-                      </div>
-                    ))}
+                    <Label color={C.purple}>TRAINED MODELS — HELD-OUT METRICS</Label>
+                    <MlModelsPanel health={mlHealth} error={mlHealthError} compact />
                     <div style={{ marginTop: 12 }}>
                       <IncidentAnalysisPanel incidentId={selected ? String(selected.id).split(".")[0] : "demo-incident"} />
                     </div>
@@ -1374,25 +1183,28 @@ export default function ContexaSOC() {
                   <div style={{ color:C.muted, fontSize:10, marginTop:4 }}>Business-Weighted Vulnerability Score</div>
                 </Card>
                 <Card>
-                  <Label color={C.yellow}>BWVS SCORING COMPONENTS</Label>
+                  <Label color={C.yellow}>BWVS SCORING WEIGHTS</Label>
+                  {/* Weights from backend/app/risk_engine/bwvs.py. The bar shows the weight;
+                      per-risk factor values aren't returned by /api/risks/top10, so none are shown. */}
                   {[
-                    { factor:"Base CVSS Score",       weight:"30%", value:rnd(4,9), color:C.red },
-                    { factor:"Asset Criticality",     weight:"25%", value:rnd(3,8), color:C.orange },
-                    { factor:"Exploitability Index",  weight:"20%", value:rnd(2,7), color:C.yellow },
-                    { factor:"Business Impact",       weight:"15%", value:rnd(5,10),color:C.purple },
-                    { factor:"Threat Intelligence",   weight:"10%", value:rnd(3,9), color:C.cyan },
+                    { factor:"Base CVSS Score",      weight:0.20, color:C.red },
+                    { factor:"Exploit Activity",     weight:0.20, color:C.orange },
+                    { factor:"Asset Criticality",    weight:0.20, color:C.yellow },
+                    { factor:"Exposure Level",       weight:0.15, color:C.blue },
+                    { factor:"Business Impact",      weight:0.15, color:C.purple },
+                    { factor:"AI Relevance",         weight:0.10, color:C.cyan },
                   ].map(f=>(
                     <div key={f.factor} style={{ marginBottom:12 }}>
                       <div style={{ display:"flex", justifyContent:"space-between", marginBottom:3 }}>
                         <span style={{ color:C.text, fontSize:12 }}>{f.factor}</span>
-                        <div style={{ display:"flex", gap:8 }}>
-                          <span style={{ color:C.muted, fontSize:11 }}>weight: {f.weight}</span>
-                          <span style={{ color:f.color, fontSize:11, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>{f.value.toFixed(1)}</span>
-                        </div>
+                        <span style={{ color:f.color, fontSize:11, fontFamily:"'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace" }}>{Math.round(f.weight * 100)}%</span>
                       </div>
-                      <MiniBar value={f.value} max={10} color={f.color} />
+                      <MiniBar value={f.weight} max={0.25} color={f.color} />
                     </div>
                   ))}
+                  <div style={{ color:C.dim, fontSize:10, lineHeight:1.5 }}>
+                    BWVS = weighted sum of the six factors (each 0-10) × 10.
+                  </div>
                 </Card>
               </div>
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
@@ -1573,7 +1385,7 @@ export default function ContexaSOC() {
                     trigger:"DDoS detection, >1000 pkt/s",
                     color:C.red,
                     steps:[
-                      { step:"Detect", action:"XGBoost classifies DDoS with >85% confidence", auto:true },
+                      { step:"Detect", action:"XGBoost intrusion classifier predicts DoS (UNSW-NB15 class)", auto:true },
                       { step:"Rate Limit", action:"Apply iptables rate limit on src_ip", auto:true },
                       { step:"Block", action:"Null route attacker IP at border firewall", auto:true },
                       { step:"Notify", action:"Alert NOC via PagerDuty + Slack", auto:true },
@@ -1585,7 +1397,7 @@ export default function ContexaSOC() {
                     trigger:">5 failed auth in 60 seconds",
                     color:C.orange,
                     steps:[
-                      { step:"Detect", action:"LSTM flags repeated auth failure sequence", auto:true },
+                      { step:"Detect", action:"SIEM rule flags repeated auth failures (brute_force logs)", auto:true },
                       { step:"Lock", action:"Temporarily lock targeted account (15 min)", auto:true },
                       { step:"Block IP", action:"Add src_ip to blocklist", auto:true },
                       { step:"Reset", action:"Force credential reset on affected account", auto:true },
@@ -1609,7 +1421,7 @@ export default function ContexaSOC() {
                     trigger:"Bulk file encryption detected",
                     color:C.yellow,
                     steps:[
-                      { step:"Detect", action:"Autoencoder anomaly score >0.95", auto:true },
+                      { step:"Detect", action:"Isolation Forest flags anomalous flow (is_anomaly)", auto:true },
                       { step:"Snapshot", action:"Immediately snapshot all affected volumes", auto:true },
                       { step:"Isolate", action:"Network isolate all affected hosts", auto:true },
                       { step:"Preserve", action:"Freeze memory dump for forensics", auto:true },
@@ -1733,44 +1545,23 @@ export default function ContexaSOC() {
 
                 <div style={{ display:"flex", flexDirection:"column", gap:16, height:"100%" }}>
                   <Card glow={C.cyan} style={{ height:"100%", display:"flex", flexDirection:"column" }}>
-                    <Label color={C.cyan}>MODEL HEALTH — LIVE / INTEGRATION READY</Label>
+                    <Label color={C.cyan}>MODEL HEALTH — TRAINED MODELS</Label>
                     <div style={{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:6, padding:"8px 10px", marginBottom:10, display:"flex", justifyContent:"space-between", alignItems:"center" }}>
                       <div>
                         <div style={{ color:C.muted, fontSize:10 }}>Status</div>
-                        <div style={{ color:modelHealthLive ? C.green : C.yellow, fontSize:12, letterSpacing:1 }}>{modelHealth.status}</div>
+                        <div style={{ color:mlStatusColor, fontSize:12, letterSpacing:1 }}>
+                          {mlHealth ? mlHealth.status : (mlHealthError ? "UNREACHABLE" : "LOADING")}
+                        </div>
                       </div>
                       <div style={{ display:"flex", gap:6 }}>
-                        <Badge label={`v${modelHealth.modelVersion}`} color={C.purple} />
-                        <Badge label={modelHealth.source} color={modelHealthLive ? C.green : C.yellow} />
+                        {mlHealth?.model_version && <Badge label={`v${mlHealth.model_version}`} color={C.purple} />}
+                        {mlHealth && <Badge label={`${mlHealth.models_loaded}/${mlHealth.models_expected} LOADED`} color={mlStatusColor} />}
+                        {mlHealth && <Badge label={`${fmtInt(mlHealth.predictions_served)} PREDICTIONS`} color={C.cyan} />}
                       </div>
                     </div>
-                    <div style={{ display:"grid", gap:8, flex:1, alignContent:"start" }}>
-                      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8 }}>
-                        <MetricSparkCard
-                          label="Accuracy"
-                          value={modelHealth.accuracy}
-                          color={C.cyan}
-                          series={modelHealthSeries.accuracy}
-                        />
-                        <MetricSparkCard
-                          label="F1 Score"
-                          value={modelHealth.f1Score}
-                          color={C.blue}
-                          series={modelHealthSeries.f1Score}
-                        />
-                      </div>
-                      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8 }}>
-                        <DriftGaugeCard value={modelHealth.drift} />
-                        <MetricSparkCard
-                          label="AUC-ROC"
-                          value={modelHealth.auc}
-                          color={C.purple}
-                          series={modelHealthSeries.auc}
-                        />
-                      </div>
-                      <DriftBarsCard value={modelHealth.drift} />
+                    <div style={{ flex:1, overflowY:"auto" }}>
+                      <MlModelsPanel health={mlHealth} error={mlHealthError} />
                     </div>
-                    <div style={{ color:C.dim, fontSize:10, lineHeight:1.5, marginTop:10 }}>{modelHealth.note}</div>
                   </Card>
                 </div>
               </div>

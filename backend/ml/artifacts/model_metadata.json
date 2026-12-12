@@ -1,0 +1,61 @@
+{
+  "version": "2.0.0",
+  "trained_at": "2026-12-12T08:25:14.976772+00:00",
+  "models": {
+    "intrusion_xgb": {
+      "name": "XGBoost Network Intrusion Classifier",
+      "artifact": "intrusion_xgb.joblib",
+      "dataset": "UNSW-NB15 (Stratified 80/20 Split)",
+      "train_rows": 140272,
+      "test_rows": 35069,
+      "classes": [
+        "Analysis",
+        "Backdoor",
+        "DoS",
+        "Exploits",
+        "Fuzzers",
+        "Generic",
+        "Normal",
+        "Reconnaissance",
+        "Shellcode",
+        "Worms"
+      ],
+      "accuracy": 0.8298,
+      "f1_weighted": 0.8107,
+      "precision_weighted": 0.8304,
+      "recall_weighted": 0.8298,
+      "roc_auc_ovr": 0.9652,
+      "false_positive_rate": 0.0785
+    },
+    "anomaly_iforest": {
+      "name": "Isolation Forest Network Anomaly Detector",
+      "artifact": "anomaly_iforest.joblib",
+      "dataset": "UNSW-NB15 (Trained on Normal Flows Only)",
+      "train_rows": 44800,
+      "test_rows": 35069,
+      "roc_auc": 0.8695,
+      "pr_auc": 0.9387,
+      "f1_binary": 0.8039,
+      "precision_binary": 0.951,
+      "recall_binary": 0.6962,
+      "false_positive_rate": 0.0764
+    },
+    "vuln_exploit_gb": {
+      "name": "Gradient Boosting Vulnerability Exploitability Predictor",
+      "artifact": "vuln_exploit_gb.joblib",
+      "dataset": "CISA KEV + FIRST EPSS Snapshot",
+      "train_rows": 286,
+      "test_rows": 4152,
+      "features": [
+        "epss",
+        "epss_percentile",
+        "cvss_score"
+      ],
+      "roc_auc": 0.6706,
+      "pr_auc": 0.066,
+      "f1_binary": 0.0492,
+      "precision_binary": 0.0259,
+      "recall_binary": 0.5
+    }
+  }
+}

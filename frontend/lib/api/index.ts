@@ -1110,3 +1110,101 @@ export const settingsApi = {
     return apiClient.put<PlatformSettingsPayload>("/settings", { settings });
   },
 };
+
+// ─── ML INFERENCE (real trained models; see backend/app/services/ml_service.py) ───
+
+/**
+ * One trained model as reported by GET /api/ml/health. Metric fields are the
+ * held-out test metrics recorded in model_metadata.json at training time
+ * (0-1 fractions); which ones are present depends on the model.
+ */
+export interface MlModelTelemetry {
+  key: "intrusion_xgb" | "anomaly_iforest" | "vuln_exploit_gb" | string;
+  name?: string;
+  artifact?: string;
+  dataset?: string;
+  loaded: boolean;
+  load_error?: string;
+  train_rows?: number;
+  test_rows?: number;
+  classes?: string[];
+  features?: string[];
+  accuracy?: number;
+  f1_weighted?: number;
+  precision_weighted?: number;
+  recall_weighted?: number;
+  roc_auc_ovr?: number;
+  roc_auc?: number;
+  pr_auc?: number;
+  f1_binary?: number;
+  precision_binary?: number;
+  recall_binary?: number;
+  false_positive_rate?: number;
+}
+
+export interface MlHealth {
+  status: "HEALTHY" | "DEGRADED" | string;
+  model_version: string | null;
+  trained_at: string | null;
+  loaded_at: string | null;
+  models_loaded: number;
+  models_expected: number;
+  predictions_served: number;
+  predictions_by_endpoint: Record<string, number>;
+  metrics_source: string;
+  drift_monitoring: string;
+  load_errors: Record<string, string> | null;
+  models: MlModelTelemetry[];
+}
+
+/** UNSW-NB15 flow features (aliases flow_duration / flow_pkts_s / syn_flag_cnt also accepted). */
+export type FlowFeatures = Record<string, number | string>;
+
+export interface FlowPrediction {
+  predicted_class: string;
+  is_attack: boolean;
+  confidence: number; // 0-1
+  class_probabilities: Record<string, number>;
+  anomaly_score: number | null; // 0-1
+  anomaly_raw_score: number | null;
+  is_anomaly: boolean | null;
+  model_version: string | null;
+  defaulted_features: string[];
+  ignored_features: string[];
+  predictions_served: number;
+}
+
+export interface VulnerabilityFeatures {
+  epss?: number; // 0-1
+  epss_percentile?: number; // 0-1
+  cvss_score?: number; // 0-10
+}
+
+export interface VulnerabilityPrediction {
+  exploit_probability: number; // 0-1, relative (not calibrated)
+  predicted_kev: boolean;
+  risk_tier: "critical" | "high" | "medium" | "low";
+  threshold: number;
+  calibration_note: string;
+  defaulted_features: string[];
+  predictions_served: number;
+}
+
+export const mlApi = {
+  /** Loaded models + recorded held-out metrics. Public endpoint. */
+  health: async (): Promise<MlHealth> => {
+    return apiClient.get<MlHealth>("/ml/health");
+  },
+
+  /** XGBoost intrusion class + Isolation Forest anomaly score for one flow. Requires auth. */
+  predictFlow: async (features: FlowFeatures): Promise<FlowPrediction> => {
+    return apiClient.post<FlowPrediction>("/ml/predict", features);
+  },
+
+  /** Gradient Boosting exploitability (KEV likelihood) from EPSS + CVSS. Requires auth. */
+  predictVulnerability: async (
+    features: VulnerabilityFeatures
+  ): Promise<VulnerabilityPrediction> => {
+    return apiClient.post<VulnerabilityPrediction>("/ml/predict-vulnerability", features);
+  },
+};

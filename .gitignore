@@ -224,6 +224,12 @@ backend//data/
 backend/ml/*.png
 backend/ml/*.pkl
 
+# ML training datasets (UNSW-NB15 / KEV / EPSS downloads) — large, re-downloadable
+# by backend/ml/train_real_models.py; never commit them.
+backend/ml/data/
+# ...but DO track the trained model bundles the API serves (overrides *.joblib above).
+!backend/ml/artifacts/*.joblib
+
 # Uploaded files
 uploads/
 static/uploads/
