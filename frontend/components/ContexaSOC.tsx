@@ -27,7 +27,7 @@ import SocOverviewTab from "./soc/SocOverviewTab";
 import SocPlaybooksTab from "./soc/SocPlaybooksTab";
 import SocSentinelTab from "./soc/SocSentinelTab";
 import SocShell from "./soc/SocShell";
-import { C, type NavItem, type NavTabId } from "./soc/types";
+import { C, isOpenThreat, type NavItem, type NavTabId } from "./soc/types";
 import { useSocTelemetry } from "./soc/useSocTelemetry";
 
 const NAV_ITEMS: NavItem[] = [
@@ -54,8 +54,11 @@ export default function ContexaSOC() {
     mounted,
     threats,
     cves,
+    cvesLoading,
+    cvesError,
     cveStats,
     blocks,
+    blockTotal,
     bwvsScore,
     agentLogs,
     reportSummary,
@@ -73,14 +76,19 @@ export default function ContexaSOC() {
     mlHealthError,
     mlModelsByKey,
     mlStatusColor,
-    aiAgentHealth,
+    currentUser,
+    agentStatus,
+    agentStatusError,
+    feed,
+    refreshMlHealth,
     syncBackendData,
     handleAgentDiscussion,
     handleLogout,
   } = useSocTelemetry();
 
-  const critCount = threats.filter((t) => t.severity === "CRITICAL").length;
-  const activeThreats = threats.filter((t) => t.status !== "RESOLVED").length;
+  const openThreats = threats.filter(isOpenThreat);
+  const activeThreats = openThreats.length;
+  const critCount = openThreats.filter((t) => t.severity === "CRITICAL").length;
 
   if (!mounted) return <div style={{ minHeight: "100vh", background: C.bg }} />;
 
@@ -93,10 +101,14 @@ export default function ContexaSOC() {
         activeThreats={activeThreats}
         critCount={critCount}
         bwvsScore={bwvsScore}
+        feed={feed}
+        mlHealthError={mlHealthError}
+        onRetryFeed={syncBackendData}
         running={running}
         onToggleRunning={() => setRunning((r) => !r)}
         mlHealth={mlHealth}
         mlStatusColor={mlStatusColor}
+        currentUser={currentUser}
         onLogout={handleLogout}
       >
         {page === "risks" && <RisksView />}
@@ -122,6 +134,8 @@ export default function ContexaSOC() {
             bwvsScore={bwvsScore}
             activeThreats={activeThreats}
             critCount={critCount}
+            loaded={feed.loaded}
+            cvesLoading={cvesLoading}
           />
         )}
 
@@ -135,18 +149,21 @@ export default function ContexaSOC() {
             mlHealthError={mlHealthError}
             mlStatusColor={mlStatusColor}
             mlModelsByKey={mlModelsByKey}
+            loaded={feed.loaded}
           />
         )}
 
-        {page === "bwvs" && <SocBwvsTab bwvsScore={bwvsScore} threats={threats} />}
+        {page === "bwvs" && <SocBwvsTab bwvsScore={bwvsScore} threats={threats} loaded={feed.loaded} />}
         {page === "digital" && <SocDigitalTwinTab twinGraph={twinGraph} threats={threats} />}
-        {page === "cve" && <SocCveTab cves={cves} cveStats={cveStats} />}
-        {page === "blockchain" && <SocBlockchainTab blocks={blocks} />}
+        {page === "cve" && <SocCveTab cves={cves} cveStats={cveStats} loading={cvesLoading} error={cvesError} />}
+        {page === "blockchain" && <SocBlockchainTab blocks={blocks} blockTotal={blockTotal} loaded={feed.loaded} />}
         {page === "playbooks" && <SocPlaybooksTab />}
         {page === "agents" && (
           <SocAgentsHealthTab
-            aiAgentHealth={aiAgentHealth}
-            agentLogs={agentLogs}
+            agentStatus={agentStatus}
+            agentStatusError={agentStatusError}
+            onRefresh={syncBackendData}
+            onRefreshMl={refreshMlHealth}
             mlHealth={mlHealth}
             mlHealthError={mlHealthError}
             mlStatusColor={mlStatusColor}

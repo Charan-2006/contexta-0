@@ -15,7 +15,11 @@ import {
   Laptop,
   Cloud,
 } from "lucide-react";
-import { assetsApi, type Asset as ApiAsset } from "@/lib/api";
+import { assetsApi, risksApi, type Asset as ApiAsset } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { parseApiDate } from "@/lib/time";
+import { useToast } from "@/components/common/Toast";
+import { SkeletonRows } from "@/components/soc/SocPrimitives";
 
 const C = {
   surface: "#0B1224",
@@ -38,8 +42,9 @@ interface DisplayAsset {
   id: string;
   name: string;
   type: string;
-  status: "healthy" | "warning" | "critical";
-  vulnerabilities: number;
+  /** null when risk data could not be loaded. */
+  status: "healthy" | "warning" | "critical" | null;
+  vulnerabilities: number | null;
   lastScanned: string;
   owner: string;
   location: string;
@@ -48,38 +53,53 @@ interface DisplayAsset {
   raw: ApiAsset;
 }
 
-function mapAssetStatus(
-  criticality: string,
-  vulnCount?: number,
-): "healthy" | "warning" | "critical" {
-  if (criticality === "payment_payroll" || (vulnCount && vulnCount > 5))
-    return "critical";
-  if (criticality === "core_backend" || (vulnCount && vulnCount > 2))
-    return "warning";
-  return "healthy";
+/** Open risks on one asset: how many, and the highest BWVS. */
+interface AssetRisk {
+  count: number;
+  maxBwvs: number;
 }
 
-function mapApiAsset(asset: ApiAsset): DisplayAsset {
+const CLOSED_RISK = new Set(["mitigated", "accepted", "transferred", "resolved", "closed"]);
+
+async function loadRisksByAsset(): Promise<Map<string, AssetRisk>> {
+  const byAsset = new Map<string, AssetRisk>();
+  for (let page = 1; page <= 10; page++) {
+    const risks = await risksApi.list({ page, page_size: 100 });
+    for (const r of risks) {
+      if (!r.asset_id || CLOSED_RISK.has(String(r.status).toLowerCase())) continue;
+      const entry = byAsset.get(r.asset_id) || { count: 0, maxBwvs: 0 };
+      byAsset.set(r.asset_id, { count: entry.count + 1, maxBwvs: Math.max(entry.maxBwvs, r.bwvs_score) });
+    }
+    if (risks.length < 100) break;
+  }
+  return byAsset;
+}
+
+function mapAssetStatus(maxBwvs: number): "healthy" | "warning" | "critical" {
+  return maxBwvs >= 80 ? "critical" : maxBwvs >= 60 ? "warning" : "healthy";
+}
+
+function mapApiAsset(asset: ApiAsset, risks: Map<string, AssetRisk> | null): DisplayAsset {
+  const risk = risks?.get(asset.id) || { count: 0, maxBwvs: 0 };
   return {
     id: asset.id,
     name: asset.name,
     type:
       (asset.asset_type || "server").charAt(0).toUpperCase() +
       (asset.asset_type || "server").slice(1).replace(/_/g, " "),
-    status: mapAssetStatus(asset.criticality, asset.vulnerabilities_count),
-    vulnerabilities: asset.vulnerabilities_count || 0,
-    lastScanned: asset.updated_at
-      ? new Date(asset.updated_at).toLocaleDateString()
-      : "N/A",
+    status: risks ? mapAssetStatus(risk.maxBwvs) : null,
+    vulnerabilities: risks ? risk.count : null,
+    lastScanned: parseApiDate(asset.updated_at)?.toLocaleDateString() || "N/A",
     owner: asset.owner || asset.department || "Unassigned",
     location: asset.location || "N/A",
-    osVersion: asset.operating_system || "Linux",
+    osVersion: asset.operating_system || "Unknown",
     criticality: asset.criticality || "dev_test",
     raw: asset,
   };
 }
 
 export default function AssetsView() {
+  const toast = useToast();
   const [assets, setAssets] = useState<DisplayAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -106,12 +126,14 @@ export default function AssetsView() {
       else setLoading(true);
       setError(null);
 
-      const response = await assetsApi.list({ page_size: 100 });
-      setAssets((response || []).map(mapApiAsset));
+      const [response, risks] = await Promise.all([
+        assetsApi.list({ page_size: 100 }),
+        loadRisksByAsset().catch(() => null),
+      ]);
+      setAssets((response || []).map((a) => mapApiAsset(a, risks)));
+      if (!risks) setError("Risk data could not be loaded, so asset status is not shown.");
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load assets";
-      setError(msg);
-      console.error("Assets API error:", err);
+      setError(errorText(err, "Assets could not be loaded"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -136,6 +158,7 @@ export default function AssetsView() {
         location: formData.location,
         os: formData.os,
       });
+      toast.success(formData.name, "Asset registered");
       setIsCreateOpen(false);
       setFormData({
         name: "",
@@ -149,8 +172,7 @@ export default function AssetsView() {
       });
       await fetchAssets(true);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to create asset";
-      alert(msg);
+      toast.error(err, "Asset could not be created");
     } finally {
       setFormLoading(false);
     }
@@ -168,11 +190,11 @@ export default function AssetsView() {
         business_unit: formData.business_unit,
         location: formData.location,
       });
+      toast.success(formData.name, "Asset updated");
       setEditingAsset(null);
       await fetchAssets(true);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to update asset";
-      alert(msg);
+      toast.error(err, "Asset could not be updated");
     } finally {
       setFormLoading(false);
     }
@@ -182,10 +204,10 @@ export default function AssetsView() {
     if (!confirm(`Are you sure you want to delete asset "${name}"?`)) return;
     try {
       await assetsApi.delete(id);
+      toast.success(name, "Asset deleted");
       await fetchAssets(true);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to delete asset";
-      alert(msg);
+      toast.error(err, "Asset could not be deleted");
     }
   };
 
@@ -342,7 +364,7 @@ export default function AssetsView() {
           >
             {healthyCount}
           </div>
-          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Zero active criticals</div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Highest open risk below 60</div>
         </div>
 
         <div
@@ -368,7 +390,7 @@ export default function AssetsView() {
           >
             {warningCount}
           </div>
-          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Elevated exposure</div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Highest open risk 60-79</div>
         </div>
 
         <div
@@ -395,7 +417,7 @@ export default function AssetsView() {
           >
             {criticalCount}
           </div>
-          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Requires immediate patch</div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Highest open risk 80 or above</div>
         </div>
       </div>
 
@@ -409,10 +431,9 @@ export default function AssetsView() {
         }}
       >
         {loading && assets.length === 0 ? (
-          <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center font-mono text-xs">
-            <Loader2 className="w-6 h-6 animate-spin text-cyan-400 mb-2" />
-            POLLING ASSETS INVENTORY...
-          </div>
+          <div className="p-4"><SkeletonRows rows={8} height={36} /></div>
+        ) : assets.length === 0 && error ? (
+          <div className="p-12 text-center text-slate-400 text-xs">Assets are unavailable right now.</div>
         ) : assets.length === 0 ? (
           <div className="p-12 text-center text-slate-400 font-mono">
             <Shield className="w-10 h-10 text-slate-500 mx-auto mb-2 opacity-60" />
@@ -433,7 +454,7 @@ export default function AssetsView() {
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>TYPE</th>
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>CRITICALITY</th>
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>STATUS</th>
-                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>VULNS</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>OPEN RISKS</th>
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>LOCATION</th>
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>OWNER</th>
                   <th className="px-4 py-3 text-right text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>ACTIONS</th>
@@ -446,7 +467,9 @@ export default function AssetsView() {
                       ? C.red
                       : asset.status === "warning"
                       ? C.warning
-                      : C.green;
+                      : asset.status === "healthy"
+                      ? C.green
+                      : C.dim;
 
                   return (
                     <tr
@@ -487,22 +510,22 @@ export default function AssetsView() {
                           }}
                           className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"
                         >
-                          {asset.status}
+                          {asset.status || "unknown"}
                         </span>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center space-x-1 font-mono text-xs">
-                          {asset.vulnerabilities > 0 && (
+                          {(asset.vulnerabilities ?? 0) > 0 && (
                             <AlertCircle className="w-3.5 h-3.5 text-red-400" />
                           )}
                           <span
                             className={
-                              asset.vulnerabilities > 0
+                              (asset.vulnerabilities ?? 0) > 0
                                 ? "text-red-400 font-bold"
                                 : "text-slate-400"
                             }
                           >
-                            {asset.vulnerabilities}
+                            {asset.vulnerabilities ?? "—"}
                           </span>
                         </div>
                       </td>

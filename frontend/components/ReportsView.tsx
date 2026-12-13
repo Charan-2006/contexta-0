@@ -16,6 +16,8 @@ import {
 } from "recharts";
 import { Download, RefreshCw, BarChart3, Loader2, ShieldCheck } from "lucide-react";
 import { reportsApi, type ReportSummary } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { parseApiDate } from "@/lib/time";
 
 const C = {
   surface: "#0B1224",
@@ -58,7 +60,7 @@ export default function ReportsView() {
       const data = await reportsApi.summary();
       setSummary(data);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load report summary");
+      setError(errorText(err, "Report summary could not be loaded"));
     } finally {
       setLoading(false);
     }
@@ -82,7 +84,7 @@ export default function ReportsView() {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()} report`);
+      setError(errorText(err, `${format.toUpperCase()} export failed`));
     } finally {
       setExporting(null);
     }
@@ -112,29 +114,30 @@ export default function ReportsView() {
       }))
     : [];
 
+  const pendingText = error ? "Unavailable" : "Loading...";
   const reportCards = [
     {
       title: "TOTAL INCIDENTS",
       value: summary ? String(summary.incidents.total) : "—",
-      sub: summary ? `${summary.incidents.open} open · ${summary.incidents.resolved} resolved` : "Loading...",
+      sub: summary ? `${summary.incidents.open} open · ${summary.incidents.resolved} resolved` : pendingText,
       color: C.cyan,
     },
     {
       title: "AVG RESOLUTION (MTTR)",
       value: summary ? formatDuration(summary.incidents.mttr_seconds) : "—",
-      sub: summary ? `MTTD: ${formatDuration(summary.incidents.mttd_seconds)}` : "Loading...",
+      sub: summary ? `MTTD: ${formatDuration(summary.incidents.mttd_seconds)}` : pendingText,
       color: C.green,
     },
     {
       title: "CRITICAL RISKS",
       value: summary ? String(summary.risks.by_severity.critical || 0) : "—",
-      sub: summary ? `Avg BWVS: ${summary.risks.average_bwvs}/100` : "Loading...",
+      sub: summary ? `Avg BWVS: ${summary.risks.average_bwvs}/100` : pendingText,
       color: C.red,
     },
     {
       title: "LEDGER INTEGRITY",
       value: summary ? (summary.ledger_blocks.valid ? "VERIFIED" : "INVALID") : "—",
-      sub: summary ? `${summary.ledger_blocks.count} blocks · ${summary.security_logs.total} SIEM logs` : "Loading...",
+      sub: summary ? `${summary.ledger_blocks.count} blocks · ${summary.security_logs.total} SIEM logs` : pendingText,
       color: summary?.ledger_blocks.valid ? C.green : C.warning,
     },
   ];
@@ -147,7 +150,7 @@ export default function ReportsView() {
             <BarChart3 className="w-4 h-4 text-purple-400" /> SECURITY REPORTS & LIVE TELEMETRY
           </div>
           <p style={{ color: C.muted, fontSize: 11 }} className="mt-0.5">
-            Aggregated metrics sourced directly from SQLite/PostgreSQL tables
+            Aggregated from stored incidents, risks, assets, logs and the audit ledger
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -328,7 +331,7 @@ export default function ReportsView() {
             <div className="flex items-center justify-between p-2.5 rounded" style={{ background: C.surface }}>
               <span className="text-slate-300">Last Generated</span>
               <span className="text-slate-400">
-                {summary?.generated_at ? new Date(summary.generated_at).toLocaleString() : "—"}
+                {parseApiDate(summary?.generated_at)?.toLocaleString() || "—"}
               </span>
             </div>
           </div>

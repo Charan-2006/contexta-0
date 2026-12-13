@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { twinApi } from "@/lib/api";
-import { C, type ThreatRow, type TopologyEdge, type TopologyNode } from "./types";
+import { C, isOpenThreat, type ThreatRow, type TopologyEdge, type TopologyNode } from "./types";
 
 interface SocTopologyCanvasProps {
   nodes?: TopologyNode[];
@@ -100,11 +100,7 @@ export default function SocTopologyCanvas({
   });
 
   const nodeMap = new Map(positioned.map((n) => [n.id, n]));
-  const threatSources = new Set(
-    threats
-      .filter((t) => t.status !== "RESOLVED")
-      .map((t) => String(t.src || "").toLowerCase())
-  );
+  const threatened = new Set(threats.filter(isOpenThreat).flatMap((t) => t.assetIds));
 
   return (
     <svg width="100%" viewBox="0 0 640 440" style={{ overflow: "visible" }}>
@@ -121,11 +117,7 @@ export default function SocTopologyCanvas({
         const na = nodeMap.get(edge.source);
         const nb = nodeMap.get(edge.target);
         if (!na || !nb) return null;
-        const attacked =
-          threatSources.has(String(na.id).toLowerCase()) ||
-          threatSources.has(String(nb.id).toLowerCase()) ||
-          threatSources.has(String(na.label).toLowerCase()) ||
-          threatSources.has(String(nb.label).toLowerCase());
+        const attacked = threatened.has(na.id) || threatened.has(nb.id);
         return (
           <line
             key={`${edge.source}-${edge.target}-${i}`}
@@ -141,9 +133,7 @@ export default function SocTopologyCanvas({
         );
       })}
       {positioned.map((n) => {
-        const attacked =
-          threatSources.has(String(n.id).toLowerCase()) ||
-          threatSources.has(String(n.label).toLowerCase());
+        const attacked = threatened.has(n.id);
         return (
           <g key={n.id}>
             {attacked && (

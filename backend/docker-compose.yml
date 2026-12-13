@@ -1,34 +1,35 @@
-version: "3.8"
+# Development stack for the API only. For a production-style deployment use the
+# docker-compose.yml in the repository root.
+#
+#   docker compose up -d                  # API + PostgreSQL + Redis
+#   docker compose up -d postgres redis   # just the databases, API run locally
+#
+# Ports are bound to loopback because the credentials below are public.
+# The background scheduler runs inside the API process; there is no worker service.
 
 services:
   app:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: contexta-backend
+    container_name: contexta-backend-dev
+    # Development mode creates the tables itself, so the image's migration step is skipped.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - APP_NAME=Contexta
-      - APP_ENV=development
-      - DEBUG=true
-      - SECRET_KEY=${SECRET_KEY:-your-super-secret-key-change-in-production}
-      - DATABASE_URL=postgresql+asyncpg://contexta:contexta_password@postgres:5432/contexta_db
-      - DATABASE_SYNC_URL=postgresql://contexta:contexta_password@postgres:5432/contexta_db
-      - REDIS_URL=redis://redis:6379/0
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-your-jwt-secret-key-change-in-production}
-      - JWT_ALGORITHM=HS256
-      - ACCESS_TOKEN_EXPIRE_MINUTES=30
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-your-gemini-api-key-here}
-      - GEMINI_MODEL=gemini-2.5-flash
-      - NVD_API_URL=https://services.nvd.nist.gov/rest/json/cves/2.0
-      - CISA_KEV_URL=https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
-      - CVE_FETCH_INTERVAL_HOURS=6
-      - LOG_GENERATION_INTERVAL_MINUTES=5
-      - RISK_CALCULATION_INTERVAL_MINUTES=5
-      - FAKE_LOGS_PER_BATCH=50
-      - FAKE_LOG_ENABLED=true
-      - LOG_LEVEL=INFO
+      APP_NAME: Contexta
+      APP_ENV: development
+      DEBUG: "true"
+      SECRET_KEY: ${SECRET_KEY:-dev-only-change-me}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-change-me}
+      DATABASE_URL: postgresql+asyncpg://contexta:contexta_password@postgres:5432/contexta_db
+      DATABASE_SYNC_URL: postgresql://contexta:contexta_password@postgres:5432/contexta_db
+      REDIS_URL: redis://redis:6379/0
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: gemini-2.5-flash
+      FAKE_LOG_ENABLED: "true"
+      LOG_LEVEL: INFO
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,7 +41,7 @@ services:
 
   postgres:
     image: postgres:15-alpine
-    container_name: contexta-postgres
+    container_name: contexta-postgres-dev
     environment:
       POSTGRES_USER: contexta
       POSTGRES_PASSWORD: contexta_password
@@ -48,7 +49,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U contexta -d contexta_db"]
       interval: 5s
@@ -60,9 +61,9 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: contexta-redis
+    container_name: contexta-redis-dev
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -70,38 +71,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-    networks:
-      - contexta-network
-    restart: unless-stopped
-
-  worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: contexta-worker
-    command: python -m app.workers.scheduler
-    environment:
-      - APP_NAME=Contexta
-      - APP_ENV=development
-      - DEBUG=true
-      - SECRET_KEY=${SECRET_KEY:-your-super-secret-key-change-in-production}
-      - DATABASE_URL=postgresql+asyncpg://contexta:contexta_password@postgres:5432/contexta_db
-      - DATABASE_SYNC_URL=postgresql://contexta:contexta_password@postgres:5432/contexta_db
-      - REDIS_URL=redis://redis:6379/0
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - GEMINI_MODEL=gemini-pro
-      - NVD_API_URL=https://services.nvd.nist.gov/rest/json/cves/2.0
-      - CISA_KEV_URL=https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
-      - CVE_FETCH_INTERVAL_HOURS=6
-      - LOG_GENERATION_INTERVAL_MINUTES=5
-      - RISK_CALCULATION_INTERVAL_MINUTES=5
-      - FAKE_LOGS_PER_BATCH=50
-      - FAKE_LOG_ENABLED=true
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     networks:
       - contexta-network
     restart: unless-stopped

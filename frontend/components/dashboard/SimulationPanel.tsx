@@ -1,40 +1,26 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { apiClient } from "@/lib/api";
+import { twinApi, type SimulationResult } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { ErrorNote } from "@/components/soc/SocPrimitives";
 
-interface TopologyNode {
+export interface SimulationNode {
   id: string;
-  label: string;
+  name?: string;
   type?: string;
+  criticality?: string;
+  zone?: string;
 }
 
-interface SimulationPanelResult {
-  reachable_nodes: string[];
-  hop_count: number;
-  critical_assets: string[];
-  risk_score: number;
-  paths_found?: { path: string[]; risk_score: number; description?: string }[];
-  blast_radius?: string[];
-}
-
-const SIMULATION_TYPES = [
-  { value: "lateral_movement", label: "Lateral Movement" },
-  { value: "attack_path", label: "Attack Path Discovery" },
-  { value: "blast_radius", label: "Blast Radius" },
+/** The four scenarios POST /api/twin/simulate models. */
+export const ATTACK_SCENARIOS = [
+  { value: "ransomware", label: "Ransomware" },
+  { value: "apt", label: "APT campaign" },
+  { value: "insider", label: "Insider threat" },
+  { value: "ddos", label: "DDoS" },
 ] as const;
-
-const DEFAULT_NODES: TopologyNode[] = [
-  { id: "external_firewall", label: "External Firewall", type: "firewall" },
-  { id: "dmz_server", label: "DMZ Server", type: "server" },
-  { id: "web_server", label: "Web Server", type: "server" },
-  { id: "app_server", label: "App Server", type: "server" },
-  { id: "db_server", label: "Database Server", type: "database" },
-  { id: "file_server", label: "File Server", type: "server" },
-  { id: "domain_controller", label: "Domain Controller", type: "critical" },
-  { id: "backup_server", label: "Backup Server", type: "server" },
-];
 
 const C = {
   surface: "#0B1224",
@@ -43,196 +29,119 @@ const C = {
   border2: "rgba(99,102,241,0.35)",
   text: "#E6EDF8",
   muted: "#9FB2D4",
-  dim: "#7F93B8",
   accent: "#22D3EE",
   cyan: "#22D3EE",
   purple: "#A78BFA",
   green: "#10B981",
   red: "#EF4444",
   orange: "#F97316",
-  yellow: "#FBBF24"
+};
+const MONO = "'JetBrains Mono', monospace";
+const SELECT = {
+  width: "100%", background: C.surface, color: C.text, border: `1px solid ${C.border}`,
+  borderRadius: 4, padding: "8px 10px", fontSize: 11, outline: "none", fontFamily: MONO,
 };
 
-export default function SimulationPanel() {
-  const [nodes, setNodes] = useState<TopologyNode[]>(DEFAULT_NODES);
-  const [selectedNode, setSelectedNode] = useState<string>("external_firewall");
-  const [simType, setSimType] = useState<string>("lateral_movement");
+function NodeList({ label, ids, color, nameOf }: { label: string; ids: string[]; color: string; nameOf: (id: string) => string }) {
+  if (ids.length === 0) return null;
+  return (
+    <div>
+      <div style={{ color: C.muted, fontSize: 10, marginBottom: 4 }}>{label}</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+        {ids.map((id) => (
+          <span key={id} style={{ padding: "2px 6px", background: `${color}15`, color, border: `1px solid ${color}44`, borderRadius: 3, fontSize: 9, fontFamily: MONO }}>
+            {nameOf(id)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function SimulationPanel({ nodes }: { nodes: SimulationNode[] }) {
+  const [entry, setEntry] = useState("");
+  const [scenario, setScenario] = useState<string>(ATTACK_SCENARIOS[0].value);
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<SimulationPanelResult | null>(null);
+  const [result, setResult] = useState<SimulationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const fetchTopology = async () => {
-      try {
-        const data = await apiClient.get<
-          TopologyNode[] | { nodes?: TopologyNode[]; topology?: TopologyNode[] }
-        >("/twin/export");
-        const fetched: TopologyNode[] = Array.isArray(data)
-          ? data
-          : data.nodes || data.topology || [];
-        if (fetched.length > 0) setNodes(fetched);
-      } catch {
-        // Topology API unavailable — keep default nodes
-      }
-    };
-    fetchTopology();
-  }, []);
+    if (nodes.length > 0) setEntry((current) => (nodes.some((n) => n.id === current) ? current : nodes[0].id));
+  }, [nodes]);
+
+  const nameOf = (id: string) => nodes.find((n) => n.id === id)?.name || id;
 
   const runSimulation = async () => {
     setRunning(true);
     setError(null);
     setResult(null);
     try {
-      const data = await apiClient.post<{
-        blast_radius?: string[];
-        reachable_nodes?: string[];
-        paths_found?: { path: string[]; risk_score: number; description?: string }[];
-      }>("/twin/simulate", {
-        attack_type: simType,
-        entry_point: selectedNode,
-      });
-
-      setResult({
-        reachable_nodes: data.blast_radius || data.reachable_nodes || [],
-        hop_count: data.paths_found?.[0]?.path?.length
-          ? data.paths_found[0].path.length - 1
-          : 0,
-        critical_assets: (data.blast_radius || []).filter(
-          (n: string) =>
-            n.includes("controller") || n.includes("db") || n.includes("backup")
-        ),
-        risk_score: data.paths_found?.[0]?.risk_score ?? 0,
-        paths_found: data.paths_found,
-        blast_radius: data.blast_radius,
-      });
+      setResult(await twinApi.simulate({ attack_type: scenario, entry_point: entry }));
     } catch (err) {
-      console.error("Simulation panel error:", err);
-      setError("Simulation API unavailable. Using estimated demo data.");
-      setResult({
-        reachable_nodes: ["web_server", "app_server", "db_server", "file_server", "domain_controller"],
-        hop_count: 4,
-        critical_assets: ["db_server", "domain_controller"],
-        risk_score: 8.7,
-        paths_found: [
-          {
-            path: [selectedNode, "dmz_server", "web_server", "app_server", "db_server"],
-            risk_score: 8.7,
-            description: "Primary lateral movement path through web tier",
-          },
-        ],
-        blast_radius: ["web_server", "app_server", "db_server", "file_server", "domain_controller"],
-      });
+      setError(errorText(err, "Simulation failed"));
     } finally {
       setRunning(false);
     }
   };
 
-  const riskColor = (score: number) =>
-    score >= 8 ? C.red : score >= 5 ? C.orange : C.green;
+  const reached = Array.from(new Set(result?.blast_radius || []));
+  const critical = reached.filter((id) => nodes.find((n) => n.id === id)?.criticality === "critical");
+  const top = result?.paths_found?.[0];
+  const disabled = running || !entry;
 
   return (
     <div className="ctx-card-hover" style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-      <div style={{ color: C.purple, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>
-        SIMULATION CONTROLS
-      </div>
+      <div style={{ color: C.purple, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12 }}>SIMULATION CONTROLS</div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
         <div>
-          <label style={{ display: "block", color: C.muted, fontSize: 10, letterSpacing: 1, marginBottom: 4 }}>ENTRY NODE</label>
-          <select
-            value={selectedNode}
-            onChange={(e) => setSelectedNode(e.target.value)}
-            style={{ 
-              width: "100%", background: C.surface, color: C.text, border: `1px solid ${C.border}`, 
-              borderRadius: 4, padding: "8px 10px", fontSize: 11, outline: "none", fontFamily: "'JetBrains Mono', monospace" 
-            }}
-          >
-            {nodes.map((n) => <option key={n.id} value={n.id}>{n.label || n.id}</option>)}
+          <label htmlFor="sim-entry" style={{ display: "block", color: C.muted, fontSize: 10, marginBottom: 4 }}>Entry node</label>
+          <select id="sim-entry" value={entry} onChange={(e) => setEntry(e.target.value)} disabled={nodes.length === 0} style={SELECT}>
+            {nodes.length === 0 && <option value="">No topology nodes</option>}
+            {nodes.map((n) => <option key={n.id} value={n.id}>{n.name || n.id}</option>)}
           </select>
         </div>
-
         <div>
-          <label style={{ display: "block", color: C.muted, fontSize: 10, letterSpacing: 1, marginBottom: 4 }}>SIMULATION TYPE</label>
-          <select
-            value={simType}
-            onChange={(e) => setSimType(e.target.value)}
-            style={{ 
-              width: "100%", background: C.surface, color: C.text, border: `1px solid ${C.border}`, 
-              borderRadius: 4, padding: "8px 10px", fontSize: 11, outline: "none", fontFamily: "'JetBrains Mono', monospace" 
-            }}
-          >
-            {SIMULATION_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label.toUpperCase()}</option>)}
+          <label htmlFor="sim-type" style={{ display: "block", color: C.muted, fontSize: 10, marginBottom: 4 }}>Attack scenario</label>
+          <select id="sim-type" value={scenario} onChange={(e) => setScenario(e.target.value)} style={SELECT}>
+            {ATTACK_SCENARIOS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
           </select>
         </div>
-
         <button
+          type="button"
           onClick={runSimulation}
-          disabled={running}
-          style={{ 
-            width: "100%", background: C.accent+"22", color: C.accent, border: `1px solid ${C.accent}55`, 
-            padding: "8px 0", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center", 
-            gap: 8, cursor: running ? "not-allowed" : "pointer", fontSize: 11, fontWeight: 700, letterSpacing: 1 
+          disabled={disabled}
+          style={{
+            width: "100%", background: `${C.accent}22`, color: C.accent, border: `1px solid ${C.accent}55`, padding: "8px 0",
+            borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+            cursor: disabled ? "not-allowed" : "pointer", opacity: entry ? 1 : 0.5, fontSize: 11, fontWeight: 700, letterSpacing: 1,
           }}
         >
-          {running && <Loader2 className="w-3.5 h-3.5" style={{ animation: "spin 1s linear infinite" }} />}
+          {running && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           {running ? "SIMULATING..." : "RUN SIMULATION"}
         </button>
       </div>
 
-      {error && (
-        <div style={{ color: C.yellow, fontSize: 10, marginBottom: 16, padding: "6px 10px", background: C.yellow+"15", border: `1px solid ${C.yellow}33`, borderRadius: 4 }}>
-          {error}
-        </div>
-      )}
+      {error && <ErrorNote message={error} />}
 
       {result && (
         <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ color: C.muted, fontSize: 10, fontWeight: 700, letterSpacing: 1 }}>SIMULATION RESULTS</div>
-
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <div style={{ background: C.surface, padding: 10, borderRadius: 6, textAlign: "center", border: `1px solid ${C.border2}` }}>
-              <div style={{ color: C.cyan, fontSize: 18, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{result.reachable_nodes.length}</div>
-              <div style={{ color: C.muted, fontSize: 9, letterSpacing: 1, marginTop: 4 }}>REACHED</div>
-            </div>
-            <div style={{ background: C.surface, padding: 10, borderRadius: 6, textAlign: "center", border: `1px solid ${C.border2}` }}>
-              <div style={{ color: C.purple, fontSize: 18, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{result.hop_count}</div>
-              <div style={{ color: C.muted, fontSize: 9, letterSpacing: 1, marginTop: 4 }}>HOPS</div>
-            </div>
-            <div style={{ background: C.surface, padding: 10, borderRadius: 6, textAlign: "center", border: `1px solid ${C.border2}` }}>
-              <div style={{ color: C.orange, fontSize: 18, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{result.critical_assets.length}</div>
-              <div style={{ color: C.muted, fontSize: 9, letterSpacing: 1, marginTop: 4 }}>CRITICAL</div>
-            </div>
-            <div style={{ background: C.surface, padding: 10, borderRadius: 6, textAlign: "center", border: `1px solid ${C.border2}` }}>
-              <div style={{ color: riskColor(result.risk_score), fontSize: 18, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{result.risk_score.toFixed(1)}</div>
-              <div style={{ color: C.muted, fontSize: 9, letterSpacing: 1, marginTop: 4 }}>RISK SCORE</div>
-            </div>
+            {[
+              { label: "REACHED", value: String(reached.length), color: C.cyan },
+              { label: "HOPS", value: top ? String(top.path.length - 1) : "—", color: C.purple },
+              { label: "CRITICAL", value: String(critical.length), color: C.orange },
+              { label: "PATH RISK /10", value: top ? top.risk_score.toFixed(1) : "—", color: !top ? C.muted : top.risk_score >= 8 ? C.red : top.risk_score >= 5 ? C.orange : C.green },
+            ].map((s) => (
+              <div key={s.label} style={{ background: C.surface, padding: 10, borderRadius: 6, textAlign: "center", border: `1px solid ${C.border2}` }}>
+                <div style={{ color: s.color, fontSize: 18, fontWeight: 700, fontFamily: MONO }}>{s.value}</div>
+                <div style={{ color: C.muted, fontSize: 9, letterSpacing: 1, marginTop: 4 }}>{s.label}</div>
+              </div>
+            ))}
           </div>
-
-          {result.reachable_nodes.length > 0 && (
-            <div>
-              <div style={{ color: C.muted, fontSize: 10, marginBottom: 4 }}>Reachable Nodes:</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                {result.reachable_nodes.map((node) => (
-                  <span key={node} style={{ padding: "2px 6px", background: C.cyan+"15", color: C.cyan, border: `1px solid ${C.cyan}44`, borderRadius: 3, fontSize: 9, fontFamily: "'JetBrains Mono', monospace" }}>
-                    {node}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {result.critical_assets.length > 0 && (
-            <div>
-              <div style={{ color: C.muted, fontSize: 10, marginBottom: 4 }}>Critical Assets Compromised:</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                {result.critical_assets.map((asset) => (
-                  <span key={asset} style={{ padding: "2px 6px", background: C.red+"15", color: C.red, border: `1px solid ${C.red}44`, borderRadius: 3, fontSize: 9, fontFamily: "'JetBrains Mono', monospace" }}>
-                    {asset}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+          {!top && <div style={{ color: C.muted, fontSize: 11 }}>No path to a critical asset from this entry point.</div>}
+          <NodeList label="Reachable nodes" ids={reached} color={C.cyan} nameOf={nameOf} />
+          <NodeList label="Critical assets in reach" ids={critical} color={C.red} nameOf={nameOf} />
         </div>
       )}
     </div>

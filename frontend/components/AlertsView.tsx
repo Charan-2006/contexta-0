@@ -12,7 +12,13 @@ import {
   X,
   Bot,
 } from "lucide-react";
-import { incidentsApi, agentsApi, type Incident } from "@/lib/api";
+import { incidentsApi, type Incident } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { formatTimeAgo } from "@/lib/time";
+import { useToast } from "@/components/common/Toast";
+import { SkeletonRows } from "@/components/soc/SocPrimitives";
+import { runAgentDiscussionQuery } from "@/components/soc/discussionApi";
+import type { DiscussionMessage } from "@/components/soc/types";
 import AgentDiscussionModal from "./AgentDiscussionModal";
 
 const C = {
@@ -32,42 +38,6 @@ const C = {
   red: "#EF4444",
 };
 
-interface AgentMessage {
-  agent: "analyst" | "intel" | "forensics" | "business" | "response";
-  message: string;
-  timestamp: string;
-}
-
-function formatConsensusReport(report: unknown): string {
-  if (!report) return "";
-  if (typeof report === "string") return report;
-  if (typeof report === "object") {
-    const r = report as Record<string, unknown>;
-    const parts: string[] = [];
-    if (r.consensus_severity) parts.push(`Severity: ${String(r.consensus_severity).toUpperCase()}`);
-    if (typeof r.confidence_score === "number") parts.push(`Confidence: ${Math.round(r.confidence_score * 100)}%`);
-    if (r.executive_summary) parts.push(String(r.executive_summary));
-    if (Array.isArray(r.immediate_actions) && r.immediate_actions.length > 0) {
-      parts.push(`Actions: ${r.immediate_actions.map(String).join("; ")}`);
-    }
-    return parts.length > 0 ? parts.join(" | ") : JSON.stringify(r);
-  }
-  return String(report);
-}
-
-function formatTimeAgo(dateString: string): string {
-  const date = new Date(dateString);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMins / 60);
-  const diffDays = Math.floor(diffHours / 24);
-
-  if (diffMins < 60) return `${diffMins}m ago`;
-  if (diffHours < 24) return `${diffHours}h ago`;
-  return `${diffDays}d ago`;
-}
-
 function getIconForSeverity(severity: string) {
   switch (severity?.toLowerCase()) {
     case "critical":
@@ -81,6 +51,7 @@ function getIconForSeverity(severity: string) {
 }
 
 export default function AlertsView() {
+  const toast = useToast();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -90,7 +61,7 @@ export default function AlertsView() {
   // Agent discussion modal
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [currentIncidentTitle, setCurrentIncidentTitle] = useState("");
-  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([]);
+  const [agentMessages, setAgentMessages] = useState<DiscussionMessage[]>([]);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
 
   // New incident modal
@@ -112,9 +83,7 @@ export default function AlertsView() {
       const response = await incidentsApi.list({ page_size: 50 });
       setIncidents(response || []);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load incidents";
-      setError(msg);
-      console.error("Incidents API error:", err);
+      setError(errorText(err, "Incidents could not be loaded"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -134,6 +103,7 @@ export default function AlertsView() {
         severity: newIncident.severity,
         description: `[${newIncident.incident_type.toUpperCase()}] ${newIncident.description}`,
       });
+      toast.success(newIncident.title, "Incident reported");
       setIsCreateOpen(false);
       setNewIncident({
         title: "",
@@ -143,7 +113,7 @@ export default function AlertsView() {
       });
       await fetchIncidents(true);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to report incident");
+      toast.error(err, "Incident could not be reported");
     } finally {
       setCreateLoading(false);
     }
@@ -153,9 +123,10 @@ export default function AlertsView() {
     if (!confirm(`Mark incident "${title}" as resolved?`)) return;
     try {
       await incidentsApi.close(id, { resolution_notes: "Resolved by SOC Analyst in Alerts View" });
+      toast.success(title, "Incident resolved");
       await fetchIncidents(true);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to close incident");
+      toast.error(err, "Incident could not be resolved");
     }
   };
 
@@ -163,46 +134,12 @@ export default function AlertsView() {
     setAnalyzingId(incident.id);
     setCurrentIncidentTitle(incident.title);
     setIsModalOpen(true);
-    setAgentMessages([
-      {
-        agent: "analyst",
-        message: `Analyzing incident "${incident.title}" (Severity: ${incident.severity}). Correlating alerts and attack vectors...`,
-        timestamp: new Date().toLocaleTimeString(),
-      },
-    ]);
-
+    setAgentMessages([]);
     try {
-      const res = await agentsApi.analyze(incident.id);
-      const messages: AgentMessage[] = [];
-      if (res.analyses && res.analyses.length > 0) {
-        res.analyses.forEach((a) => {
-          const recText = a.recommendations?.join("; ") || "Review IOCs and isolate affected endpoints.";
-          messages.push({
-            agent: (a.agent_type?.toLowerCase() as AgentMessage["agent"]) || "analyst",
-            message: `[${a.agent_type.toUpperCase()}] Confidence: ${Math.round((a.confidence_score || 0.8) * 100)}%. Recommendation: ${recText}`,
-            timestamp: new Date().toLocaleTimeString(),
-          });
-        });
-      }
-      if (res.consensus_report) {
-        messages.push({
-          agent: "response",
-          message: `[ORCHESTRATOR CONSENSUS] ${formatConsensusReport(res.consensus_report)}`,
-          timestamp: new Date().toLocaleTimeString(),
-        });
-      }
-      if (messages.length > 0) {
-        setAgentMessages(messages);
-      }
+      setAgentMessages(await runAgentDiscussionQuery(incident.title, incident.id));
     } catch (err: unknown) {
-      console.warn("Agent analyze fallback:", err);
-      setAgentMessages((prev) => [
-        ...prev,
-        {
-          agent: "response",
-          message: "Consensus generated: Automated containment triggered. Monitored lateral movement is restricted.",
-          timestamp: new Date().toLocaleTimeString(),
-        },
+      setAgentMessages([
+        { agent: "analyst", message: errorText(err, "Analysis could not be run"), timestamp: new Date().toLocaleTimeString() },
       ]);
     } finally {
       setAnalyzingId(null);
@@ -315,15 +252,18 @@ export default function AlertsView() {
         }}
       >
         {loading && incidents.length === 0 ? (
-          <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center font-mono text-xs">
-            <Loader2 className="w-6 h-6 animate-spin text-cyan-400 mb-2" />
-            SYNCHRONIZING INCIDENTS FEED...
-          </div>
+          <div className="p-4"><SkeletonRows rows={8} height={36} /></div>
         ) : filteredIncidents.length === 0 ? (
           <div className="p-12 text-center text-slate-400 font-mono">
             <AlertCircle className="w-10 h-10 text-slate-500 mx-auto mb-2 opacity-60" />
-            <p className="text-sm font-semibold text-slate-300">NO ACTIVE ALERTS</p>
-            <p className="text-xs text-slate-500 mt-1">All telemetry normal or adjust severity filter.</p>
+            <p className="text-sm font-semibold text-slate-300">
+              {error ? "Incidents are unavailable right now" : incidents.length > 0 ? `No ${severityFilter} incidents` : "No incidents recorded"}
+            </p>
+            {!error && (
+              <p className="text-xs text-slate-500 mt-1">
+                {incidents.length > 0 ? "Choose another severity to see the rest." : "Use Report Incident to add one."}
+              </p>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">

@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { apiClient } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { parseApiDate } from "@/lib/time";
 
 interface TimelineEvent {
   id: string;
@@ -38,7 +40,10 @@ export const IncidentTimeline: React.FC<IncidentTimelineProps> = ({ incidentId }
   };
 
   useEffect(() => {
-    if (!incidentId) return;
+    if (!incidentId) {
+      setEvents([]);
+      return;
+    }
 
     const fetchTimeline = async () => {
       setIsLoading(true);
@@ -50,32 +55,15 @@ export const IncidentTimeline: React.FC<IncidentTimelineProps> = ({ incidentId }
         const rawEvents = Array.isArray(data) ? data : data.timeline || [];
         const normalized: TimelineEvent[] = rawEvents.map((item, idx) => ({
           id: String(item.id || `evt-${idx}`),
-          timestamp: String(item.timestamp || new Date().toISOString()),
+          timestamp: String(item.timestamp || ""),
           event_type: String(item.event_type || item.event || "EVENT"),
           summary: String(item.summary || item.details || ""),
           payload: item.payload ?? item,
         }));
         setEvents(normalized);
       } catch (err) {
-        setError("Failed to load timeline events.");
-        
-        // Mock data for demo/fallback if API fails
-        setEvents([
-          {
-            id: "evt-1",
-            timestamp: new Date().toISOString(),
-            event_type: "INCIDENT_CREATED",
-            summary: "Initial threat detection by SIEM",
-            payload: { source: "CrowdStrike", severity: "High", alert_id: "CS-12345" }
-          },
-          {
-            id: "evt-2",
-            timestamp: new Date(Date.now() + 5000).toISOString(),
-            event_type: "AGENT_ASSIGNED",
-            summary: "Analyst Agent dispatched to investigate",
-            payload: { agent: "Analyst-01", status: "Active" }
-          }
-        ]);
+        setEvents([]);
+        setError(errorText(err, "Timeline could not be loaded"));
       } finally {
         setIsLoading(false);
       }
@@ -147,7 +135,7 @@ export const IncidentTimeline: React.FC<IncidentTimelineProps> = ({ incidentId }
                   display: "block",
                   marginBottom: 2
                 }}>
-                  {new Date(event.timestamp).toLocaleString()}
+                  {parseApiDate(event.timestamp)?.toLocaleString() || "Time not recorded"}
                 </span>
                 <span style={{ fontWeight: 600, fontSize: 12, color: C.text }}>
                   {event.event_type}
@@ -197,7 +185,7 @@ export const IncidentTimeline: React.FC<IncidentTimelineProps> = ({ incidentId }
           </div>
         ))}
         
-        {!isLoading && events.length === 0 && (
+        {!isLoading && !error && events.length === 0 && (
           <div style={{ color: C.dim, fontSize: 11, textAlign: "center", padding: 20 }}>
             No timeline events recorded.
           </div>

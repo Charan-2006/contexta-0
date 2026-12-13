@@ -184,6 +184,9 @@ async def generate_logs_job() -> None:
             app_env=settings.app_env,
         )
         return
+    if not settings.fake_log_enabled:
+        logger.info("Skipping demo log generation (FAKE_LOG_ENABLED=false)")
+        return
 
     logger.info("Starting log generation job")
 

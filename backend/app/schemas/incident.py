@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.models.incident import IncidentStatus, IncidentSeverity
+from app.schemas.risk import BWVSComponents
 
 
 class IncidentCreate(BaseModel):
@@ -43,6 +44,16 @@ class TimelineEvent(BaseModel):
     details: Optional[str] = None
 
 
+class LinkedRisk(BaseModel):
+    """The calculated risk an incident was raised from."""
+    id: UUID
+    title: str
+    bwvs_score: float = Field(..., description="Calculated BWVS (0-100)")
+    cve_id: Optional[str] = Field(None, description="CVE identifier, e.g. CVE-2024-1234")
+    asset_name: Optional[str] = None
+    bwvs_components: Optional[BWVSComponents] = None
+
+
 class IncidentResponse(BaseModel):
     """Schema for incident response."""
     id: UUID
@@ -59,6 +70,9 @@ class IncidentResponse(BaseModel):
     notes: Optional[str]
     resolution: Optional[str]
     resolved_at: Optional[datetime]
+    linked_risk: Optional[LinkedRisk] = Field(
+        None, description="Set when the incident references an existing risk"
+    )
     created_at: datetime
     updated_at: datetime
     

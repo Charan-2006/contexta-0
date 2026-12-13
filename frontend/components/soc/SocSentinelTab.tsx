@@ -12,7 +12,8 @@ import SocMlModelsPanel, {
   fmtInt,
   fmtPct,
 } from "./SocMlModelsPanel";
-import { Badge, Card, Label, StatBox } from "./SocPrimitives";
+import { parseApiDate } from "@/lib/time";
+import { Badge, Card, EmptyState, Label, SkeletonRows, StatBox } from "./SocPrimitives";
 import { C, SEV_COLORS, type ThreatRow } from "./types";
 
 interface SocSentinelTabProps {
@@ -24,6 +25,7 @@ interface SocSentinelTabProps {
   mlHealthError: string | null;
   mlStatusColor: string;
   mlModelsByKey: Record<string, MlModelTelemetry>;
+  loaded: boolean;
 }
 
 export default function SocSentinelTab({
@@ -35,11 +37,16 @@ export default function SocSentinelTab({
   mlHealthError,
   mlStatusColor,
   mlModelsByKey,
+  loaded,
 }: SocSentinelTabProps) {
-  const selectedIncidentId = selected ? String(selected.id).split(".")[0] : "demo-incident";
+  const selectedIncidentId = selected
+    ? String(selected.id).split(".")[0]
+    : threats[0]?.id
+      ? String(threats[0].id)
+      : "";
 
   return (
-    <div style={{ height: "calc(100vh - 120px)", display: "flex", flexDirection: "column" }}>
+    <div style={{ minHeight: "calc(100vh - 120px)", display: "flex", flexDirection: "column" }}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 12, marginBottom: 20 }}>
         {(["intrusion_xgb", "anomaly_iforest", "vuln_exploit_gb"] as const).map((key) => {
           const m = mlModelsByKey[key];
@@ -65,7 +72,7 @@ export default function SocSentinelTab({
         })}
         <StatBox
           label="ML SERVICE"
-          value={mlHealth ? mlHealth.status : mlHealthError ? "UNREACHABLE" : "…"}
+          value={mlHealthError ? "UNREACHABLE" : mlHealth ? mlHealth.status : "…"}
           sub={
             mlHealth
               ? `${mlHealth.models_loaded}/${mlHealth.models_expected} models · ${fmtInt(
@@ -83,7 +90,7 @@ export default function SocSentinelTab({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "0.8fr 1fr 0.8fr 1.7fr 0.8fr 0.8fr 0.6fr 0.7fr",
+              gridTemplateColumns: "0.8fr 0.8fr 0.8fr 2.6fr 0.6fr 0.8fr 0.7fr",
               color: C.muted,
               fontSize: 10,
               letterSpacing: 1,
@@ -96,13 +103,14 @@ export default function SocSentinelTab({
             <span>TIME</span>
             <span>TYPE</span>
             <span>SEVERITY</span>
-            <span>ASSET / RISK</span>
-            <span>ANOMALY</span>
-            <span>CONFIDENCE</span>
-            <span>AGENT</span>
+            <span>INCIDENT / ASSET RISK</span>
+            <span>BWVS</span>
+            <span>STATUS</span>
             <span>ACTION</span>
           </div>
           <div style={{ flex: 1, overflowY: "scroll", marginRight: -12, paddingRight: 12 }}>
+            {!loaded && <SkeletonRows rows={10} height={28} />}
+            {loaded && threats.length === 0 && <EmptyState title="No incidents recorded" />}
             {threats.map((t) => (
               <div
                 key={t.id}
@@ -110,7 +118,7 @@ export default function SocSentinelTab({
                 onClick={() => onSelect(t === selected ? null : t)}
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "0.8fr 1fr 0.8fr 1.7fr 0.8fr 0.8fr 0.6fr 0.7fr",
+                  gridTemplateColumns: "0.8fr 0.8fr 0.8fr 2.6fr 0.6fr 0.8fr 0.7fr",
                   padding: "5px 0",
                   borderBottom: `1px solid ${C.border}`,
                   background: selected === t ? `${C.indigo}33` : "transparent",
@@ -122,25 +130,30 @@ export default function SocSentinelTab({
                 }}
               >
                 <span style={{ color: C.muted, fontSize: 10 }}>
-                  {new Date(t.ts).toLocaleTimeString()}
+                  {parseApiDate(t.ts)?.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) || "—"}
                 </span>
                 <span style={{ color: SEV_COLORS[t.severity] || C.cyan, fontSize: 11 }}>{t.type}</span>
                 <Badge label={t.severity} color={SEV_COLORS[t.severity] || C.cyan} />
-                <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ color: C.muted, fontSize: 10 }}>{t.src}</span>
-                  <AssetRiskBadge assetId={t.src} />
+                <span style={{ minWidth: 0, paddingRight: 8 }}>
+                  <span style={{ color: C.text, fontSize: 11, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.title}>
+                    {t.title}
+                  </span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={{ color: C.muted, fontSize: 10 }}>{t.src}</span>
+                    {t.assetIds[0] && <AssetRiskBadge assetId={t.assetIds[0]} />}
+                  </span>
                 </span>
-                <span style={{ color: C.dim, fontSize: 11 }} title="No network-flow features attached to this incident">
-                  n/a
+                <span
+                  style={{ color: t.risk ? C.text : C.dim, fontSize: 11 }}
+                  title={t.risk ? `Linked risk: ${t.risk.title}` : "Not linked to a calculated risk"}
+                >
+                  {t.risk ? t.risk.bwvs_score.toFixed(1) : "—"}
                 </span>
-                <span style={{ color: C.dim, fontSize: 11 }} title="No network-flow features attached to this incident">
-                  n/a
-                </span>
-                <span style={{ color: C.muted, fontSize: 10 }}>{t.agent?.split(" ")[0]}</span>
+                <span style={{ color: C.muted, fontSize: 10 }}>{t.status}</span>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    onDiscuss(`${t.type} attack from ${t.src} — ${t.severity}`, t.id);
+                    onDiscuss(t.title, t.id);
                   }}
                   style={{
                     background: `${C.accent}22`,

@@ -1,4 +1,11 @@
-version: "3.8"
+# Production-style stack: Next.js (:3000) -> FastAPI -> PostgreSQL + Redis.
+#
+#   cp .env.example .env      # fill in the three required secrets
+#   docker compose up -d --build
+#
+# Only the frontend is published. Browsers talk to it alone: /api/* is proxied to
+# the backend over the private network (frontend/app/api/[...path]/route.ts).
+# For TLS and correct per-client rate limits, see DEPLOYMENT.md.
 
 services:
   postgres:
@@ -6,14 +13,12 @@ services:
     container_name: contexta-postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-contexta}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-contexta_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
       POSTGRES_DB: ${POSTGRES_DB:-contexta_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U contexta -d contexta_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -24,8 +29,6 @@ services:
   redis:
     image: redis:7-alpine
     container_name: contexta-redis
-    ports:
-      - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -42,30 +45,39 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: contexta-backend
+    # Loopback only: for /metrics, health checks and administration on the host.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - APP_NAME=Contexta
-      - APP_ENV=production
-      - DEBUG=false
-      - SECRET_KEY=${SECRET_KEY:-contexta-super-secret-key-production-change-me}
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-contexta}:${POSTGRES_PASSWORD:-contexta_password}@postgres:5432/${POSTGRES_DB:-contexta_db}
-      - DATABASE_SYNC_URL=postgresql://${POSTGRES_USER:-contexta}:${POSTGRES_PASSWORD:-contexta_password}@postgres:5432/${POSTGRES_DB:-contexta_db}
-      - REDIS_URL=redis://redis:6379/0
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-contexta-jwt-secret-key-production-change-me}
-      - JWT_ALGORITHM=HS256
-      - ACCESS_TOKEN_EXPIRE_MINUTES=480
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
-      - GEMINI_MODEL=gemini-2.5-flash
-      - NVD_API_URL=https://services.nvd.nist.gov/rest/json/cves/2.0
-      - CISA_KEV_URL=https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
-      - CVE_FETCH_INTERVAL_HOURS=6
-      - LOG_GENERATION_INTERVAL_MINUTES=5
-      - RISK_CALCULATION_INTERVAL_MINUTES=5
-      - FAKE_LOGS_PER_BATCH=50
-      - FAKE_LOG_ENABLED=true
-      - LOG_LEVEL=INFO
-      - CORS_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]
+      APP_NAME: Contexta
+      APP_ENV: production
+      DEBUG: "false"
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env (see .env.example)}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env (see .env.example)}
+      JWT_ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-480}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-contexta}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-contexta_db}
+      DATABASE_SYNC_URL: postgresql://${POSTGRES_USER:-contexta}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-contexta_db}
+      REDIS_URL: redis://redis:6379/0
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      # Sample assets, risks and incidents on an empty database. Set to false for real data.
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      FAKE_LOG_ENABLED: "false"
+      # Containment connectors. Unset = approved actions are recorded as a dry run.
+      SOAR_WEBHOOK_URL: ${SOAR_WEBHOOK_URL:-}
+      FIREWALL_API_URL: ${FIREWALL_API_URL:-}
+      EDR_API_URL: ${EDR_API_URL:-}
+      SOAR_API_TOKEN: ${SOAR_API_TOKEN:-}
+      # The browser only calls the frontend's own origin, so no cross-origin access is needed.
+      CORS_ORIGINS: ${CORS_ORIGINS:-[]}
+      # Everyone shares the frontend's address unless TRUSTED_PROXY_HOPS is set, hence
+      # a higher global limit than the per-client default of 100.
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
+      # Safe because only the frontend container and this host's loopback can connect.
+      FORWARDED_ALLOW_IPS: "*"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
     depends_on:
       postgres:
         condition: service_healthy
@@ -79,16 +91,14 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-      args:
-        - NEXT_PUBLIC_API_URL=http://localhost:8000/api
     container_name: contexta-frontend
     ports:
-      - "3000:3000"
+      - "${FRONTEND_BIND:-0.0.0.0}:3000:3000"
     environment:
-      - NODE_ENV=production
-      - NEXT_PUBLIC_API_URL=http://localhost:8000/api
-      - NEXT_PUBLIC_TOKEN_KEY=contexta_access_token
-      - NEXT_PUBLIC_REFRESH_TOKEN_KEY=contexta_refresh_token
+      NODE_ENV: production
+      # Server-side only; never sent to the browser.
+      BACKEND_INTERNAL_URL: http://backend:8000
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
     depends_on:
       - backend
     networks:
@@ -102,4 +112,3 @@ networks:
 volumes:
   postgres_data:
   redis_data:
-

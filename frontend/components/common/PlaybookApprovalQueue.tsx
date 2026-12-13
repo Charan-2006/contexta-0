@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { playbooksApi, type PlaybookExecution } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { useToast } from "./Toast";
 
 /**
  * Human-in-the-loop approval queue: executions paused before a destructive
@@ -59,6 +61,7 @@ function describeOutcome(execution: PlaybookExecution): string {
 }
 
 export default function PlaybookApprovalQueue({ refreshKey = 0, onChange, pollMs = 15000 }: Props) {
+  const toast = useToast();
   const [items, setItems] = useState<PlaybookExecution[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -72,7 +75,7 @@ export default function PlaybookApprovalQueue({ refreshKey = 0, onChange, pollMs
       setItems(res.items || []);
       setLoadError(null);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Failed to load approval queue");
+      setLoadError(errorText(err, "Approval queue could not be loaded"));
     } finally {
       setLoading(false);
     }
@@ -97,16 +100,15 @@ export default function PlaybookApprovalQueue({ refreshKey = 0, onChange, pollMs
           ? await playbooksApi.approveExecution(execution.id)
           : await playbooksApi.rejectExecution(execution.id, reason);
       setFeedback((f) => ({ ...f, [execution.id]: { kind: "ok", text: describeOutcome(updated) } }));
+      const text = describeOutcome(updated);
+      if (updated.status === "failed") toast.error(new Error(text));
+      else toast.success(text, decision === "approve" ? "Approved" : "Rejected");
       onChange?.(updated);
       await load();
     } catch (err) {
-      const text =
-        err instanceof ApiError
-          ? `${err.status === 403 ? "Not allowed" : err.status === 409 ? "Already decided" : "Error"}: ${err.message}`
-          : err instanceof Error
-          ? err.message
-          : "Request failed";
-      setFeedback((f) => ({ ...f, [execution.id]: { kind: "error", text } }));
+      // 403 carries the backend's reason: wrong role, or the four-eyes rule.
+      setFeedback((f) => ({ ...f, [execution.id]: { kind: "error", text: errorText(err, "Decision was not recorded") } }));
+      toast.error(err, "Decision was not recorded");
       if (err instanceof ApiError && err.status === 409) await load();
     } finally {
       setBusyId(null);

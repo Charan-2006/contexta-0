@@ -40,7 +40,7 @@ Priority = BWVS × Freshness × TrendFactor
 ```
 
 Where:
-- **Freshness** = Exponential decay based on discovery time
+- **Freshness** = 1.0 for the first 24 hours, then linear decay to 0.5
 - **TrendFactor** = Velocity of spread/exploitation
 
 ### 5. Multi-Agent SOC System
@@ -100,15 +100,13 @@ Automated response workflows with:
 
 - Docker & Docker Compose
 - Python 3.11+ (for local development)
-- PostgreSQL 15+
-- Redis 7+
-- Google Gemini API key
+- Optional: PostgreSQL 15+, Redis 7+, Google Gemini API key
 
 ### Quick Start with Docker
 
 1. **Navigate to the backend directory**
    ```bash
-   cd contexta-backend
+   cd backend
    ```
 
 2. **Configure environment**
@@ -119,7 +117,7 @@ Automated response workflows with:
 
 3. **Start services**
    ```bash
-   docker-compose up -d
+   docker compose up -d
    ```
 
 4. **Access the API**
@@ -131,9 +129,10 @@ Automated response workflows with:
 
 1. **Create virtual environment**
    ```bash
-   python -m venv venv
-   source venv/bin/activate  # Linux/Mac
-   # or: venv\Scripts\activate  # Windows
+   python -m venv .venv
+   source .venv/bin/activate  # Linux/Mac
+   # or: .venv\Scripts\Activate.ps1  # Windows PowerShell
+   cp .env.example .env
    ```
 
 2. **Install dependencies**
@@ -143,16 +142,18 @@ Automated response workflows with:
 
 3. **Set up database**
    ```bash
-   # Start PostgreSQL and Redis
-   docker-compose up -d postgres redis
-   
-   # Run migrations
-   alembic upgrade head
+   # .env.example uses SQLite. For PostgreSQL, switch the URLs in .env and run:
+   # docker compose up -d postgres redis
+
+   python -m alembic upgrade head
+
+   # No account is seeded; registration only creates analysts
+   python scripts/create_admin.py --email you@example.com --username you
    ```
 
 4. **Run the application**
    ```bash
-   uvicorn app.main:app --reload
+   python -m uvicorn app.main:app --reload
    ```
 
 ## 📡 API Endpoints
@@ -250,8 +251,10 @@ contexta-backend/
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `DATABASE_URL` | PostgreSQL connection string | Required |
-| `REDIS_URL` | Redis connection string | `redis://localhost:6379` |
-| `GEMINI_API_KEY` | Google Gemini API key | Required |
+| `REDIS_URL` | Redis connection string (optional) | `redis://localhost:6379/0` |
+| `GEMINI_API_KEY` | Google Gemini API key (optional) | Rule-based fallback |
+| `SECRET_KEY` | Application secret, 32+ characters in production | Required |
+| `SEED_DEMO_DATA` | Fill an empty database with sample data | `true` |
 | `JWT_SECRET_KEY` | Secret for JWT signing | Required |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Token expiration | `30` |
 | `LOG_LEVEL` | Logging level | `INFO` |
@@ -260,13 +263,13 @@ contexta-backend/
 
 ```bash
 # Run all tests
-pytest
+python -m pytest
 
 # Run with coverage
-pytest --cov=app --cov-report=html
+python -m pytest --cov=app --cov-report=html
 
 # Run specific test file
-pytest tests/test_risk_engine.py
+python -m pytest tests/test_p4_production_hardening.py
 ```
 
 ## 📝 License

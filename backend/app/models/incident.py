@@ -76,13 +76,13 @@ class Incident(DBBaseModel):
     
     def add_timeline_event(self, event: str, details: str = None) -> None:
         """Add event to incident timeline."""
-        if self.timeline is None:
-            self.timeline = []
-        self.timeline.append({
+        # Reassign instead of appending in place: a plain JSON column does not
+        # track in-place mutation, so an append would never be written to the DB.
+        self.timeline = [*(self.timeline or []), {
             "timestamp": datetime.utcnow().isoformat(),
             "event": event,
             "details": details
-        })
+        }]
     
     def __repr__(self) -> str:
         return f"<Incident(title={self.title[:50]}, status={self.status}, severity={self.severity})>"

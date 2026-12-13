@@ -1,9 +1,19 @@
 "use client";
 
-import { Badge, Card, Label, MiniBar, StatBox } from "./SocPrimitives";
+import { Badge, Card, EmptyState, ErrorNote, Label, MiniBar, SkeletonRows, StatBox } from "./SocPrimitives";
 import { C, SEV_COLORS, type CveItem, type CveStats } from "./types";
 
-export default function SocCveTab({ cves, cveStats }: { cves: CveItem[]; cveStats: CveStats }) {
+export default function SocCveTab({
+  cves,
+  cveStats,
+  loading,
+  error,
+}: {
+  cves: CveItem[];
+  cveStats: CveStats;
+  loading: boolean;
+  error: string | null;
+}) {
   return (
     <div>
       <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
@@ -30,9 +40,9 @@ export default function SocCveTab({ cves, cveStats }: { cves: CveItem[]; cveStat
           subColor="#FFC857"
         />
         <StatBox
-          label="NVD FEED"
-          value="LIVE"
-          sub="Real-time NVD data"
+          label="HIGH"
+          value={cveStats.high || cves.filter((c) => c.severity === "HIGH").length}
+          sub="CVSS 7.0-8.9"
           color="#4CFFB8"
           labelColor="#8AFFD1"
           subColor="#4CFFB8"
@@ -61,6 +71,11 @@ export default function SocCveTab({ cves, cveStats }: { cves: CveItem[]; cveStat
           <span>DESCRIPTION</span>
         </div>
         <div style={{ maxHeight: 500, overflowY: "auto" }}>
+          {loading && <SkeletonRows rows={10} height={28} />}
+          {error && <div style={{ marginTop: 8 }}><ErrorNote message={error} /></div>}
+          {!loading && !error && cves.length === 0 && (
+            <EmptyState title="No CVEs tracked" hint="The scheduler imports CISA KEV and NVD data, or an analyst can run POST /api/cves/collect/kev." />
+          )}
           {cves.map((c) => (
             <div
               key={c.id}

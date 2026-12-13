@@ -3,17 +3,14 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { authApi, apiClient } from "@/lib/api";
+import { ApiError } from "@/lib/api/client";
+import { errorText } from "@/lib/errors";
 import { Loader2, Shield, Lock, Mail } from "lucide-react";
-
-const demoCredentials = {
-  email: "demo-user@contexta.io",
-  password: "demo12345",
-};
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState(demoCredentials.email);
-  const [password, setPassword] = useState(demoCredentials.password);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
@@ -33,24 +30,9 @@ export default function LoginPage() {
       router.push("/");
     } catch (err: unknown) {
       setError(
-        err instanceof Error ? err.message : "Authentication failed. Please verify credentials.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleDemoLogin = async () => {
-    setEmail(demoCredentials.email);
-    setPassword(demoCredentials.password);
-    setError("");
-    setIsLoading(true);
-    try {
-      await authApi.login(demoCredentials.email, demoCredentials.password);
-      router.push("/");
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error ? err.message : "Demo authentication failed.",
+        err instanceof ApiError && err.status === 401
+          ? err.message
+          : errorText(err, "Authentication failed. Please verify credentials."),
       );
     } finally {
       setIsLoading(false);
@@ -134,23 +116,6 @@ export default function LoginPage() {
               <span>{isLoading ? "Authenticating..." : "Authenticate Session"}</span>
             </button>
           </form>
-
-          {/* Demo Login */}
-          <div className="mt-6 pt-6 border-t border-indigo-500/20">
-            <button
-              type="button"
-              onClick={handleDemoLogin}
-              disabled={isLoading}
-              className="w-full bg-[#121A33] hover:bg-[#182346] border border-cyan-500/30 text-cyan-400 font-semibold py-2.5 px-4 rounded-xl transition text-xs tracking-wider uppercase font-mono"
-            >
-              Quick Demo Operator Sign-In
-            </button>
-            <div className="mt-4 p-3 bg-indigo-950/40 border border-indigo-500/20 rounded-lg text-xs text-gray-400 space-y-1 font-mono">
-              <div className="text-gray-300 font-semibold">Demo Credentials:</div>
-              <div>User: demo-user@contexta.io</div>
-              <div>Pass: demo12345</div>
-            </div>
-          </div>
         </div>
       </div>
     </div>

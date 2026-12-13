@@ -3,18 +3,22 @@
 import RiskHeatmap from "@/components/dashboard/RiskHeatmap";
 import AssetRiskBadge from "@/components/common/AssetRiskBadge";
 import type { ReportSummary } from "@/lib/api";
-import { Badge, Card, Label, MiniBar, StatBox } from "./SocPrimitives";
+import { Badge, Card, EmptyState, Label, MiniBar, SkeletonRows, StatBox } from "./SocPrimitives";
 import {
   ATTACK_TYPES,
   C,
   SEV_COLORS,
   formatMetricDuration,
+  isOpenThreat,
   type AgentLogEntry,
   type AuditBlockSummary,
   type CveItem,
   type CveStats,
   type ThreatRow,
 } from "./types";
+
+/** Incidents whose text matches no known pattern are counted, not hidden. */
+const ATTACK_CATEGORIES = [...ATTACK_TYPES, "Other"] as const;
 
 interface SocOverviewTabProps {
   threats: ThreatRow[];
@@ -27,9 +31,11 @@ interface SocOverviewTabProps {
   cves: CveItem[];
   cveStats: CveStats;
   blocks: AuditBlockSummary[];
-  bwvsScore: number;
+  bwvsScore: number | null;
   activeThreats: number;
   critCount: number;
+  loaded: boolean;
+  cvesLoading: boolean;
 }
 
 export default function SocOverviewTab({
@@ -46,9 +52,13 @@ export default function SocOverviewTab({
   bwvsScore,
   activeThreats,
   critCount,
+  loaded,
+  cvesLoading,
 }: SocOverviewTabProps) {
+  const kevCves = cves.filter((c) => c.kev);
+  const ledger = reportSummary?.ledger_blocks;
   const maxAttackCount = Math.max(
-    ...ATTACK_TYPES.map((t) => threats.filter((x) => x.type === t).length),
+    ...ATTACK_CATEGORIES.map((t) => threats.filter((x) => x.type === t).length),
     1
   );
 
@@ -64,7 +74,7 @@ export default function SocOverviewTab({
         <StatBox
           label="CRITICAL ALERTS"
           value={critCount}
-          sub="Requires immediate action"
+          sub="Open critical incidents"
           color={C.orange}
         />
         <StatBox
@@ -87,9 +97,9 @@ export default function SocOverviewTab({
         />
         <StatBox
           label="BWVS SCORE"
-          value={bwvsScore}
-          sub="Business risk index"
-          color={bwvsScore >= 7 ? C.red : C.yellow}
+          value={bwvsScore ?? "—"}
+          sub={bwvsScore === null ? "No scored risks" : "Highest risk, 0-10 scale"}
+          color={bwvsScore !== null && bwvsScore >= 7 ? C.red : C.yellow}
         />
       </div>
 
@@ -112,9 +122,11 @@ export default function SocOverviewTab({
             >
               <span>TYPE</span>
               <span>SEVERITY</span>
-              <span>SOURCE / RISK</span>
+              <span>INCIDENT / ASSET RISK</span>
               <span>STATUS</span>
             </div>
+            {!loaded && <SkeletonRows rows={6} height={24} />}
+            {loaded && threats.length === 0 && <EmptyState title="No incidents recorded" hint="Report one from Alerts Feed." />}
             {threats.slice(0, 20).map((t) => (
               <div
                 key={t.id}
@@ -130,19 +142,20 @@ export default function SocOverviewTab({
               >
                 <span style={{ color: SEV_COLORS[t.severity] || C.cyan, fontSize: 11 }}>{t.type}</span>
                 <Badge label={t.severity} color={SEV_COLORS[t.severity] || C.cyan} />
-                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ color: C.muted, fontSize: 10 }}>{t.src}</span>
-                  <AssetRiskBadge assetId={t.src} />
+                <span style={{ minWidth: 0, paddingRight: 8 }}>
+                  <span style={{ color: C.text, fontSize: 11, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.title}>
+                    {t.title}
+                  </span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ color: C.muted, fontSize: 10 }}>{t.src}</span>
+                    {t.assetIds[0] && <AssetRiskBadge assetId={t.assetIds[0]} />}
+                  </span>
                 </span>
                 <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span
                     style={{
                       color:
-                        t.status === "RESOLVED"
-                          ? C.green
-                          : t.status === "ESCALATED"
-                            ? C.red
-                            : C.yellow,
+                        isOpenThreat(t) ? C.yellow : C.green,
                       fontSize: 10,
                     }}
                   >
@@ -151,7 +164,7 @@ export default function SocOverviewTab({
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDiscuss(`${t.type} attack from ${t.src} — ${t.severity}`, t.id);
+                      onDiscuss(t.title, t.id);
                     }}
                     style={{
                       background: `${C.accent}22`,
@@ -174,7 +187,7 @@ export default function SocOverviewTab({
 
         <Card glow={C.purple}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-            <Label color={C.purple}>SIEM LOG & AGENT ACTIVITY</Label>
+            <Label color={C.purple}>SIEM LOG FEED</Label>
             <button
               onClick={onRefresh}
               style={{
@@ -209,9 +222,7 @@ export default function SocOverviewTab({
               </div>
             ))}
             {agentLogs.length === 0 && (
-              <div style={{ color: C.muted, padding: 20, textAlign: "center" }}>
-                No persisted SIEM logs yet. Ingest events via /api/logs/ingest.
-              </div>
+              loaded ? <EmptyState title="No SIEM logs yet" hint="Send events to POST /api/logs/ingest." /> : <SkeletonRows rows={6} />
             )}
           </div>
         </Card>
@@ -222,7 +233,7 @@ export default function SocOverviewTab({
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16 }}>
         <Card>
           <Label color={C.cyan}>ATTACK BREAKDOWN</Label>
-          {ATTACK_TYPES.map((type) => {
+          {ATTACK_CATEGORIES.map((type) => {
             const count = threats.filter((t) => t.type === type).length;
             return (
               <div key={type} style={{ marginBottom: 8 }}>
@@ -237,8 +248,9 @@ export default function SocOverviewTab({
         </Card>
         <Card>
           <Label color={C.yellow}>TOP CVEs (CISA KEV)</Label>
-          {cves
-            .filter((c) => c.kev)
+          {cvesLoading && <SkeletonRows rows={5} height={36} />}
+          {!cvesLoading && kevCves.length === 0 && <EmptyState title="No KEV entries tracked" />}
+          {kevCves
             .slice(0, 6)
             .map((c) => (
               <div
@@ -270,7 +282,11 @@ export default function SocOverviewTab({
             ))}
         </Card>
         <Card>
-          <Label color={C.green}>RECENT AUDIT BLOCKS</Label>
+          <Label color={ledger && !ledger.valid ? C.red : C.green}>
+            {ledger ? `AUDIT LEDGER — ${ledger.valid ? `${ledger.blocks_verified} BLOCKS VERIFIED` : "INTEGRITY FAILED"}` : "RECENT AUDIT BLOCKS"}
+          </Label>
+          {!loaded && <SkeletonRows rows={5} height={36} />}
+          {loaded && blocks.length === 0 && <EmptyState title="No audit blocks yet" />}
           {blocks.slice(0, 5).map((b, i) => (
             <div key={b.hash || i} style={{ marginBottom: 6, padding: "6px 8px", background: C.surface, borderRadius: 4 }}>
               <div
@@ -284,7 +300,7 @@ export default function SocOverviewTab({
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span style={{ color: C.yellow, fontSize: 10 }}>{b.op}</span>
-                <span style={{ color: C.green, fontSize: 9 }}>✓</span>
+                <span style={{ color: C.dim, fontSize: 9 }}>Block {b.index}</span>
               </div>
             </div>
           ))}

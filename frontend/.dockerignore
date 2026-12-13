@@ -5,4 +5,10 @@ node_modules
 README.md
 e2e
 tests
+test-results
+playwright-report
+*.log
 
+# Next.js would compile NEXT_PUBLIC_* values from these into the production bundle
+.env*
+!.env.example

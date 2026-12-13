@@ -23,10 +23,12 @@
   - [Digital Twin Network](#3-digital-twin-network-simulation)
   - [Private Blockchain Ledger](#4-private-blockchain-ledger)
   - [CVE Feed Collector](#5-cve-feed-collector)
-  - [Playbook Engine](#6-playbook-engine)
+  - [Playbook Engine](#6-playbook-engine-human-in-the-loop)
+  - [ML Models](#7-ml-models)
 - [Data Flow Diagrams](#data-flow-diagrams)
 - [Tech Stack](#tech-stack)
 - [Getting Started](#getting-started)
+- [Testing](#testing)
 - [API Reference](#api-reference)
 - [Project Structure](#project-structure)
 
@@ -34,7 +36,7 @@
 
 ## Overview
 
-**Contexta** is an enterprise-grade Security Operations Center (SOC) platform that combines AI-powered multi-agent analysis, custom risk scoring (BWVS), network topology simulation, and immutable audit logging to provide context-aware threat intelligence and business risk assessment.
+**Contexta** is an enterprise-grade Security Operations Center (SOC) platform that combines AI-powered multi-agent analysis, custom risk scoring (BWVS), network topology simulation, and tamper-evident audit logging to provide context-aware threat intelligence and business risk assessment.
 
 ### Key Capabilities
 
@@ -43,8 +45,9 @@
 | **AI-Powered Analysis** | Multi-agent system with specialized roles for comprehensive threat analysis |
 | **BWVS Scoring**        | Business-Weighted Vulnerability Scoring that considers operational context  |
 | **Digital Twin**        | Network topology simulation for attack path analysis                        |
-| **Blockchain Ledger**   | Immutable audit trail for compliance and forensics                          |
-| **Automated Response**  | Playbook-driven incident response workflows                                 |
+| **Audit Ledger**        | Tamper-evident hash chain stored in the database                            |
+| **Automated Response**  | Playbooks with human approval before any containment action                  |
+| **ML Detection**        | Three trained models served by the API, with published held-out metrics      |
 | **CVE Intelligence**    | Real-time vulnerability feed from CISA KEV and NVD                          |
 
 ---
@@ -53,126 +56,94 @@
 
 ### High-Level System Architecture
 
+The browser only ever talks to the Next.js origin. A server-side route handler
+([`frontend/app/api/[...path]/route.ts`](frontend/app/api/%5B...path%5D/route.ts)) forwards `/api/*` to
+FastAPI at `BACKEND_INTERNAL_URL`, read at runtime, so the same build works everywhere and no backend
+address reaches the browser.
+
 ```mermaid
 graph TB
-    subgraph Frontend["Frontend (Next.js 14)"]
-        UI[Dashboard UI]
-        EXEC[Executive View]
-        ATTACK[Attack Simulator]
-        ALERTS[Alert Feed]
+    BROWSER[Browser]
+
+    subgraph Frontend["Next.js 14 (:3000)"]
+        UI[SOC dashboard, 15 views]
+        PROXY["/api/* proxy"]
     end
 
-    subgraph Backend["Backend (FastAPI)"]
-        API[API Gateway]
-
-        subgraph Agents["Multi-Agent System"]
-            ORCH[Orchestrator]
-            AN[Analyst Agent]
-            INT[Intel Agent]
-            FOR[Forensics Agent]
-            BUS[Business Agent]
-            RES[Response Agent]
-        end
-
-        subgraph Engines["Core Engines"]
-            BWVS[BWVS Calculator]
-            TWIN[Digital Twin]
-            LEDGER[Blockchain Ledger]
-            PLAY[Playbook Engine]
-        end
-
-        subgraph Services["Services"]
-            CVE[CVE Service]
-            RISK[Risk Service]
-            INC[Incident Service]
-            ASSET[Asset Service]
-        end
+    subgraph Backend["FastAPI (:8000)"]
+        MW[Correlation ID, rate limiting]
+        AUTH[JWT + roles]
+        ROUTES[API routes]
+        ORCH[Agent orchestrator]
+        BWVS[BWVS engine]
+        TWIN[Digital twin]
+        PLAY[Playbooks + approvals]
+        ML[ML inference]
+        LEDGER[Audit ledger]
+        SCHED[Background scheduler]
     end
 
-    subgraph External["External"]
-        GEMINI[Google Gemini AI]
-        CISA[CISA KEV Feed]
-        NVD[NVD Database]
-    end
+    DB[(PostgreSQL or SQLite)]
+    REDIS[(Redis, optional)]
+    GEMINI[Google Gemini, optional]
+    FEEDS[CISA KEV / NVD]
+    SOAR[Firewall / EDR / webhook, optional]
 
-    subgraph Storage["Data Layer"]
-        PG[(PostgreSQL)]
-        REDIS[(Redis Cache)]
-    end
-
-    Frontend --> API
-    API --> Agents
-    API --> Engines
-    API --> Services
-
-    ORCH --> AN & INT & FOR & BUS & RES
-    AN & INT & FOR & BUS & RES --> GEMINI
-
-    CVE --> CISA & NVD
-    Services --> PG
-    Services --> REDIS
-    Engines --> PG
+    BROWSER --> UI
+    BROWSER --> PROXY --> MW --> AUTH --> ROUTES
+    ROUTES --> ORCH & BWVS & TWIN & PLAY & ML & LEDGER
+    ORCH --> GEMINI
+    PLAY --> SOAR
+    SCHED --> FEEDS
+    SCHED --> BWVS
+    ORCH & BWVS & TWIN & PLAY & LEDGER --> DB
+    MW & AUTH --> REDIS
 ```
+
+What happens when an optional part is missing:
+
+| Missing | Behaviour |
+| ------- | --------- |
+| `GEMINI_API_KEY` | Agents use a rule-based fallback with templated text. Every result says which was used |
+| Redis | Rate limits and token revocation are kept in the API process's memory |
+| A connector URL | The approved action is recorded as a **dry run**; nothing is sent |
+| CISA / NVD feeds | The bundled `sample_cves.json` is used |
 
 ---
 
 ## System Workflow
 
-### Complete Incident Analysis Pipeline
+### Incident Analysis and Response
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as User/SIEM
-    participant API as API Gateway
-    participant INC as Incident Service
+    participant A as Analyst
+    participant API as FastAPI
     participant ORCH as Orchestrator
-    participant AN as Analyst Agent
-    participant INT as Intel Agent
-    participant FOR as Forensics Agent
-    participant BUS as Business Agent
-    participant RES as Response Agent
-    participant BWVS as BWVS Engine
-    participant TWIN as Digital Twin
-    participant LEDGER as Blockchain
-    participant PLAY as Playbook
+    participant DB as Database + ledger
+    participant P as Playbook engine
+    participant B as Second approver
+    participant X as Connector
 
-    U->>API: New Incident/Alert
-    API->>INC: Create Incident
-    INC->>LEDGER: Log: incident_created
+    A->>API: POST /api/incidents/
+    API->>DB: incident + ledger block
+    A->>API: POST /api/agents/analyze/{incident_id}
+    API->>ORCH: run 3-stage DAG
+    ORCH->>ORCH: 1. Analyst
+    ORCH->>ORCH: 2. Intel and Forensics in parallel
+    ORCH->>ORCH: 3. Business, then Response
+    ORCH->>DB: analyses + consensus + ledger block
+    API-->>A: consensus report
 
-    rect rgb(240, 248, 255)
-        Note over ORCH,RES: Parallel Analysis
-        INC->>ORCH: Request Analysis
-        par Agent Analysis
-            ORCH->>AN: Analyze (Triage)
-            ORCH->>INT: Analyze (CTI)
-            ORCH->>FOR: Analyze (Evidence)
-            ORCH->>BUS: Analyze (Impact)
-            ORCH->>RES: Analyze (Response)
-        end
-        AN-->>ORCH: Security Analysis
-        INT-->>ORCH: Threat Intel
-        FOR-->>ORCH: Forensic Report
-        BUS-->>ORCH: Business Impact
-        RES-->>ORCH: Response Plan
-    end
-
-    ORCH->>ORCH: Generate Consensus
-    ORCH->>LEDGER: Log: consensus_generated
-
-    rect rgb(255, 250, 240)
-        Note over BWVS,TWIN: Risk Assessment
-        ORCH->>BWVS: Calculate Risk Score
-        BWVS-->>ORCH: BWVS Score
-        ORCH->>TWIN: Analyze Attack Paths
-        TWIN-->>ORCH: Blast Radius
-    end
-
-    ORCH->>PLAY: Trigger Playbook
-    PLAY->>LEDGER: Log: playbook_triggered
-    ORCH-->>API: Full Analysis Report
-    API-->>U: Response + Actions
+    A->>API: POST /api/playbooks/{id}/execute {target}
+    API->>P: run steps
+    P-->>A: PENDING_APPROVAL before a destructive step
+    B->>API: POST /api/playbooks/executions/{id}/approve
+    Note over API,B: Four-eyes: the requester gets 403.<br/>Tier-0 targets need an admin.
+    API->>P: resume
+    P->>X: dispatch, or dry run if not configured
+    P->>DB: result + ledger block
 ```
 
 ---
@@ -181,28 +152,23 @@ sequenceDiagram
 
 ### 1. Multi-Agent SOC System
 
-The heart of Contexta is a sophisticated multi-agent system powered by **Google Gemini AI**. Each agent specializes in a specific security domain.
+Five agents run as a three-stage graph. Each stage sees the findings of the stages before it. With a
+Gemini key the model writes the analysis; without one, or when a call fails, the rule-based fallback does.
 
 ```mermaid
-graph TB
-    subgraph Orchestrator["Agent Orchestrator"]
-        COORD[Coordinator]
-        CONSENSUS[Consensus Engine]
-    end
-
-    subgraph Agents["Specialized Agents"]
-        AN["Analyst Agent<br/>(Security Triage)"]
-        INT["Intel Agent<br/>(Threat Intelligence)"]
-        FOR["Forensics Agent<br/>(Evidence Analysis)"]
-        BUS["Business Agent<br/>(Impact Assessment)"]
-        RES["Response Agent<br/>(Action Planning)"]
-    end
-
-    INCIDENT[Incident Data] --> COORD
-    COORD --> AN & INT & FOR & BUS & RES
-    AN & INT & FOR & BUS & RES --> CONSENSUS
-    CONSENSUS --> REPORT[Consensus Report]
+graph LR
+    INCIDENT[Incident + linked risk, asset, logs] --> AN
+    AN["1. Analyst<br/>triage"] --> INT["2. Intel<br/>threat intelligence"]
+    AN --> FOR["2. Forensics<br/>evidence"]
+    INT --> BUS["3. Business<br/>impact"]
+    FOR --> BUS
+    BUS --> RES["3. Response<br/>action plan"]
+    RES --> CONSENSUS[Consensus report]
+    CONSENSUS --> DB[(incident_analyses)]
 ```
+
+Agent health in the UI (`GET /api/agents/status`) is calculated from the stored `incident_analyses`
+rows: run counts, success rate, confidence, last run, and Gemini versus fallback.
 
 #### Agent Responsibilities
 
@@ -307,10 +273,10 @@ For the Top-10 Risk Dashboard:
 Priority = BWVS * Freshness * TrendFactor
 ```
 
-| Factor          | Formula            | Description                               |
-| --------------- | ------------------ | ----------------------------------------- |
-| **Freshness**   | `0.5^(age_days/7)` | Exponential decay based on discovery time |
-| **TrendFactor** | `1.0 - 2.0`        | Velocity of spread/exploitation           |
+| Factor          | Range       | Rule                                                                       |
+| --------------- | ----------- | -------------------------------------------------------------------------- |
+| **Freshness**   | `0.5 - 1.0` | 1.0 for the first 24 h, or if seen in the last hour; then linear decay to 0.5 |
+| **TrendFactor** | `0.7 - 1.5` | 1.5 when occurrences rise by more than half, 0.7 when they halve, else 1.0 |
 
 #### Risk Level Thresholds
 
@@ -400,7 +366,9 @@ stateDiagram-v2
 
 ### 4. Private Blockchain Ledger
 
-Immutable audit logging using a hash chain for complete traceability and tamper detection.
+A hash chain in the `ledger_blocks` table. It is **tamper-evident**, not tamper-proof: changing a stored
+block makes `GET /api/ledger/verify` report the chain as broken. It is a single private chain, not a
+distributed blockchain, so someone who can rewrite the whole table can rebuild it.
 
 #### Hash Chain Structure
 
@@ -500,45 +468,54 @@ flowchart LR
 
 ---
 
-### 6. Playbook Engine
+### 6. Playbook Engine (Human in the Loop)
 
-Automated response workflows with step-by-step execution.
+Four playbooks are installed: Malware Containment, Compromised Account Response, Critical Vulnerability
+Remediation, and Block Malicious IP. Steps that change something in the outside world (`isolate_host`,
+`block_ip`, `disable_user`, `revoke_sessions`, `quarantine_file`) never run on their own.
 
 ```mermaid
-flowchart TB
-    subgraph Trigger["Trigger"]
-        INCIDENT[Incident]
-        SEVERITY[Severity Check]
-    end
-
-    subgraph Playbook["Playbook Execution"]
-        SELECT[Select Playbook]
-
-        subgraph Steps["Execution Steps"]
-            S1[Step 1: Isolate]
-            S2[Step 2: Collect Evidence]
-            S3[Step 3: Analyze]
-            S4[Step 4: Remediate]
-            S5[Step 5: Verify]
-        end
-
-        TIMEOUT{Timeout?}
-        ESCALATE[Escalate]
-    end
-
-    subgraph Complete["Completion"]
-        NOTIFY[Send Notifications]
-        LOG[Log to Ledger]
-        CLOSE[Close Incident]
-    end
-
-    INCIDENT --> SEVERITY --> SELECT
-    SELECT --> S1 --> S2 --> S3 --> S4 --> S5
-    S1 & S2 & S3 & S4 --> TIMEOUT
-    TIMEOUT -->|Yes| ESCALATE
-    TIMEOUT -->|No| S5
-    S5 --> NOTIFY --> LOG --> CLOSE
+stateDiagram-v2
+    [*] --> RUNNING: execute
+    RUNNING --> PENDING_APPROVAL: next step is destructive
+    RUNNING --> COMPLETED: no steps left
+    RUNNING --> FAILED: step error
+    PENDING_APPROVAL --> RUNNING: approved by someone else
+    PENDING_APPROVAL --> CANCELLED: rejected or cancelled
+    COMPLETED --> [*]
+    FAILED --> [*]
+    CANCELLED --> [*]
 ```
+
+- The target (host, IP, user) comes from the request, or else from the linked incident.
+- While paused, the execution shows exactly what would be sent and how to roll it back.
+- Whoever started an execution cannot approve it (`PLAYBOOK_REQUIRE_DISTINCT_APPROVER`).
+- Tier-0 assets and critical incidents need an admin.
+
+| Action | Setting | Without it |
+| ------ | ------- | ---------- |
+| `block_ip` | `FIREWALL_API_URL` | Dry run |
+| `isolate_host` | `EDR_API_URL` | Dry run |
+| `notify` | `SOAR_WEBHOOK_URL` | Dry run |
+| `disable_user`, `revoke_sessions`, `quarantine_file` | No connector yet | Always a dry run |
+
+---
+
+### 7. ML Models
+
+Trained by [`backend/ml/train_real_models.py`](backend/ml/train_real_models.py). The metrics come from held-out
+rows and are stored in [`model_metadata.json`](backend/ml/artifacts/model_metadata.json), which `GET /api/ml/health`
+returns.
+
+| Model | Data (train / test rows) | Held-out result |
+| ----- | ------------------------ | --------------- |
+| **XGBoost** intrusion classifier, 10 classes | UNSW-NB15 (140,272 / 35,069) | Accuracy 0.830, weighted F1 0.811, ROC-AUC 0.965, false positives 7.9% |
+| **Isolation Forest** anomaly detector, trained on normal traffic only | UNSW-NB15 (44,800 / 35,069) | ROC-AUC 0.870, F1 0.804, precision 0.951, recall 0.696, false positives 7.6% |
+| **Gradient Boosting** CVE exploitability | CISA KEV + EPSS (286 / 4,152) | ROC-AUC 0.671, precision 0.026, recall 0.50 |
+
+The exploitability model is weak: almost all of its positive predictions are wrong at the default threshold.
+Use its score to compare CVEs, not as a probability. The network models were measured on UNSW-NB15 only;
+expect different results on your own traffic.
 
 ---
 
@@ -589,33 +566,28 @@ flowchart TB
     AGENTS --> LEDGER
 ```
 
-### Request/Response Flow
+### Request Flow
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant N as Next.js Frontend
-    participant F as FastAPI Backend
-    participant P as PostgreSQL
-    participant R as Redis
-    participant G as Gemini AI
+    participant C as Browser
+    participant N as Next.js
+    participant F as FastAPI
+    participant R as Redis or memory
+    participant D as Database
 
-    C->>N: Dashboard Request
-    N->>F: API Call
-    F->>R: Check Cache
-
-    alt Cache Hit
-        R-->>F: Cached Data
-    else Cache Miss
-        F->>P: Query Database
-        P-->>F: Data
-        F->>R: Update Cache
+    C->>N: GET /api/... (Bearer token)
+    N->>N: drop forged forwarding headers
+    N->>F: forward to BACKEND_INTERNAL_URL
+    F->>R: rate limit, then token revocation check
+    alt over the limit
+        F-->>C: 429 with Retry-After
+    else allowed
+        F->>D: check the user is active, run query
+        F-->>N: JSON
+        N-->>C: same status and body
     end
-
-    F->>G: AI Analysis Request
-    G-->>F: Analysis Result
-    F-->>N: JSON Response
-    N-->>C: Rendered Dashboard
+    Note over N: 502 JSON if the backend is unreachable
 ```
 
 ---
@@ -629,8 +601,9 @@ sequenceDiagram
 | **Python 3.11+**   | Core language            |
 | **FastAPI**        | Async web framework      |
 | **SQLAlchemy 2.0** | Async ORM                |
-| **PostgreSQL**     | Primary database         |
-| **Redis**          | Caching & rate limiting  |
+| **PostgreSQL**     | Production database (SQLite for local development) |
+| **Redis**          | Rate limits & token revocation (optional) |
+| **XGBoost, scikit-learn** | ML models |
 | **Google Gemini**  | AI/LLM provider          |
 | **NetworkX**       | Graph-based digital twin |
 | **APScheduler**    | Background tasks         |
@@ -652,91 +625,130 @@ sequenceDiagram
 
 ### Prerequisites
 
-- Python 3.11+
-- Node.js 18+
-- PostgreSQL 15+
-- Redis 7+
-- Docker (optional)
+- Python 3.11
+- Node.js 20
+- Docker, only for the container setup. PostgreSQL, Redis and a Gemini key are optional locally
 
-### Quick Start
+### Local Development
 
-#### 1. Navigate to the Project Directory
+**1. Backend** (http://localhost:8000, API docs at `/docs`)
 
-```bash
-cd contexta
+Windows PowerShell:
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
 
-#### 2. Backend Setup
+Linux / macOS:
 
 ```bash
 cd backend
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Configure environment
+python3.11 -m venv .venv && source .venv/bin/activate
+python -m pip install -r requirements.txt
 cp .env.example .env
-# Edit .env with your configuration
-
-# Run database migrations
-alembic upgrade head
-
-# Start the server
-uvicorn app.main:app --reload --port 8000
+python -m alembic upgrade head
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-#### 3. Frontend Setup
+The default `.env` uses SQLite. An empty database is filled with sample assets, CVEs, risks and incidents
+on first start; set `SEED_DEMO_DATA=false` to keep it empty.
+
+**2. Create an admin.** No account is seeded, and registration only creates analysts. From `backend/`, with
+the virtual environment's Python:
+
+```bash
+python scripts/create_admin.py --email you@example.com --username you
+```
+
+You need a second user to approve destructive playbooks (four-eyes rule).
+
+**3. Frontend** (http://localhost:3000)
 
 ```bash
 cd frontend
-
-# Install dependencies
-npm install
-
-# Start development server
+npm ci
 npm run dev
 ```
 
-#### 4. Access the Application
+No `.env.local` is needed: `/api/*` is proxied to `http://127.0.0.1:8000`. Set `BACKEND_INTERNAL_URL` if the
+backend runs somewhere else.
 
-- **Frontend**: http://localhost:3000
-- **Backend API**: http://localhost:8000
-- **API Documentation**: http://localhost:8000/docs
-
-### Docker Deployment
+### Docker
 
 ```bash
-cd backend
-docker-compose up -d
+cp .env.example .env        # set SECRET_KEY, JWT_SECRET_KEY and POSTGRES_PASSWORD
+docker compose up -d --build
+docker compose exec backend python scripts/create_admin.py --email you@example.com --username you
 ```
+
+Open http://localhost:3000. Migrations run when the backend starts. PostgreSQL and Redis are not published,
+and the API is reachable only from the host itself. See [DEPLOYMENT.md](DEPLOYMENT.md) for TLS, cloud
+hosting and the settings to change for real data.
+
+---
+
+## Testing
+
+```bash
+# backend/ (isolated temporary SQLite database)
+python -m pytest -v
+python scripts/smoke_test.py
+
+# frontend/
+npx tsc --noEmit
+npm run lint
+npm run build
+
+# Browser test against a running stack
+npx playwright install chromium
+E2E_EMAIL=you@example.com E2E_PASSWORD=... npx playwright test
+```
+
+In PowerShell set the variables first: `$env:E2E_EMAIL = "..."; $env:E2E_PASSWORD = "..."`.
 
 ---
 
 ## API Reference
 
-### Core Endpoints
+All routes are under `/api`. Interactive docs are at `/docs` and `/redoc`; they are off when
+`APP_ENV=production` unless `DEBUG=true`.
 
-| Method | Endpoint                         | Description           |
-| ------ | -------------------------------- | --------------------- |
-| `POST` | `/api/v1/incidents`              | Create new incident   |
-| `GET`  | `/api/v1/incidents/{id}`         | Get incident details  |
-| `POST` | `/api/v1/incidents/{id}/analyze` | Trigger full analysis |
-| `GET`  | `/api/v1/risks/top10`            | Get top 10 risks      |
-| `GET`  | `/api/v1/cves`                   | List CVEs             |
-| `POST` | `/api/v1/twin/simulate`          | Run attack simulation |
-| `GET`  | `/api/v1/ledger/chain`           | Get audit log         |
-| `POST` | `/api/v1/playbooks/{id}/execute` | Execute playbook      |
+| Method | Endpoint | Description |
+| ------ | -------- | ----------- |
+| `POST` | `/api/auth/register`, `/login`, `/refresh`, `/logout` | Accounts and tokens; refresh tokens rotate |
+| `GET`  | `/api/auth/me` | Current user |
+| `GET` `POST` | `/api/assets/` | List / create assets |
+| `GET`  | `/api/risks/`, `/api/risks/top10`, `/api/risks/{id}` | Risks with the six BWVS factors |
+| `POST` | `/api/risks/{id}/recalculate` | Recalculate BWVS |
+| `GET` `POST` | `/api/incidents/` | List / create incidents |
+| `GET`  | `/api/incidents/{id}/timeline` | Incident timeline |
+| `POST` | `/api/agents/analyze/{incident_id}` | Run the five-agent analysis |
+| `GET`  | `/api/agents/status` | Agent health from stored runs |
+| `GET`  | `/api/playbooks/`, `/api/playbooks/executions` | Playbooks and executions |
+| `POST` | `/api/playbooks/{id}/execute` | Start a playbook with a target |
+| `POST` | `/api/playbooks/executions/{id}/approve`, `/reject`, `/cancel` | Decide on a paused execution |
+| `GET`  | `/api/ledger/blocks`, `/api/ledger/verify` | Audit blocks, chain verification |
+| `GET`  | `/api/twin/export`, `/api/twin/blast-radius/{asset_id}` | Network map, blast radius |
+| `POST` | `/api/twin/simulate` | Simulate ransomware, APT, insider or DDoS |
+| `GET`  | `/api/ml/health` | Model status and held-out metrics |
+| `POST` | `/api/ml/predict`, `/api/ml/predict-vulnerability` | Run the models |
+| `GET`  | `/api/cves/`, `/api/cves/trending` | Tracked CVEs |
+| `POST` | `/api/logs/ingest` | Send security logs |
+| `GET`  | `/api/reports/summary`, `/api/reports/export` | Reports |
+| `GET` `PUT` | `/api/settings` | Platform settings |
+| `GET`  | `/health`, `/health/detailed`, `/metrics` | Health and Prometheus metrics (no `/api` prefix) |
 
-### API Documentation
+**No login required:** `/api/auth/register`, `/login` and `/refresh`, `/api/risks/top10/public`,
+`/api/cves/public/*`, `/api/ml/health`, `/health*`, `/metrics`. Outside production, twin read routes and
+`POST /api/cves/public/collect` are open too.
 
-Full interactive API documentation available at:
-
-- **Swagger UI**: `/docs`
-- **ReDoc**: `/redoc`
+**Errors:** 401 not signed in, 403 wrong role or four-eyes rule, 422 invalid input, 429 rate limited
+(`{"detail": "Too Many Requests", "retry_after": 42}`).
 
 ---
 
@@ -744,44 +756,30 @@ Full interactive API documentation available at:
 
 ```
 Contexta/
-├── backend/                    # FastAPI Backend
+├── docker-compose.yml          # Production-style stack
+├── .env.example                # Variables for that stack
+├── DEPLOYMENT.md
+├── backend/
 │   ├── app/
-│   │   ├── agents/             # Multi-agent SOC system
-│   │   ├── api/                # REST API routes
-│   │   ├── auth/               # JWT authentication
-│   │   ├── ingestion/          # Data collectors (CVE, SIEM)
-│   │   ├── ledger/             # Blockchain audit ledger
-│   │   ├── models/             # SQLAlchemy ORM models
-│   │   ├── risk_engine/        # BWVS risk scoring
-│   │   ├── schemas/            # Pydantic schemas
-│   │   ├── services/           # Business logic layer
-│   │   ├── twin/               # Digital twin simulation
-│   │   ├── utils/              # Utilities & logging
-│   │   ├── workers/            # Background schedulers
-│   │   └── main.py             # Application entry point
-│   ├── migrations/             # Alembic database migrations
-│   ├── ml/                     # ML models & training scripts
-│   ├── playbooks/              # Incident response playbooks
-│   ├── scripts/                # Utility scripts
-│   └── tests/                  # Test suite
-│
-├── frontend/                   # Next.js 14 Dashboard
-│   ├── app/                    # Next.js app router
-│   ├── components/             # React components
-│   │   └── dashboard/          # Dashboard widgets
-│   ├── contexts/               # React contexts
-│   ├── hooks/                  # Custom React hooks
-│   ├── lib/                    # Utility libraries
-│   └── utils/                  # Helper functions
-│
-├── docs/                       # Project documentation
-│   ├── AGENTS.md               # Multi-agent system
-│   ├── API_DOCUMENTATION.md    # API reference
-│   ├── BWVS.md                 # Risk scoring methodology
-│   ├── DIGITAL_TWIN.md         # Network simulation
-│   └── LEDGER.md               # Blockchain ledger
-│
-└── README.md                   # This file
+│   │   ├── agents/             # Five agents + 3-stage orchestrator
+│   │   ├── api/routes/         # REST routes
+│   │   ├── auth/               # JWT, roles, revocation
+│   │   ├── ingestion/          # CVE collector, log generator
+│   │   ├── playbooks/          # SOAR connectors
+│   │   ├── risk_engine/        # BWVS and ranking
+│   │   ├── services/           # Business logic
+│   │   ├── twin/               # Digital twin
+│   │   └── workers/            # Scheduler (runs inside the API process)
+│   ├── migrations/             # Alembic
+│   ├── ml/artifacts/           # Trained models + metadata
+│   ├── scripts/                # create_admin.py, smoke_test.py
+│   └── tests/
+├── frontend/
+│   ├── app/api/[...path]/      # Proxy to the backend
+│   ├── components/             # Views; soc/ holds the dashboard tabs
+│   ├── e2e/                    # Playwright test
+│   └── lib/                    # API client, error messages
+└── docs/
 ```
 
 ---
@@ -800,12 +798,18 @@ Contexta/
 
 ## Security Considerations
 
-- All API endpoints require authentication
-- Role-based access control (RBAC)
-- Immutable audit logging via blockchain
-- Rate limiting via Redis
-- Input validation and sanitization
-- CORS configuration
+- Roles (admin, analyst, viewer) are checked on the server. Registration cannot grant admin
+- With `APP_ENV=production` the API refuses to start with placeholder or short secrets
+- Logout revokes tokens, refresh tokens rotate, and disabled users are locked out at once
+- Rate limits per client address: 100 requests a minute, and 10 for login, registration and agent analysis
+- Forwarding headers from clients are ignored unless `TRUSTED_PROXY_HOPS` is set
+
+Known limits:
+
+- Registration is open to anyone who can reach the site. Put it behind a VPN or SSO proxy if that matters
+- Tokens are kept in browser local storage, so a cross-site scripting bug could expose them
+- Two-factor, token-lifetime and log-retention options in Settings are saved but not enforced
+- Run one backend process: the scheduler and the digital twin live inside it
 
 ---
 

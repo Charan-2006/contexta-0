@@ -2,6 +2,9 @@
 
 import React, { useState, useEffect } from "react";
 import { ledgerApi, type LedgerBlock } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { parseApiDate } from "@/lib/time";
+import { SkeletonRows } from "@/components/soc/SocPrimitives";
 import { Loader2, RefreshCw, ShieldCheck, AlertOctagon } from "lucide-react";
 
 // SOC Dashboard palette
@@ -38,20 +41,16 @@ export default function LedgerView() {
   const [entries, setEntries] = useState<LedgerBlock[]>([]);
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
-  const [verifyResult, setVerifyResult] = useState<"verified" | "failed" | null>(null);
+  const [verifyResult, setVerifyResult] = useState<{ status: "verified" | "failed" | "unknown"; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const fetchChain = async () => {
     setLoading(true);
     setError(null);
     try {
-      const blocks = await ledgerApi.getBlocks();
-      const list = Array.isArray(blocks) ? blocks : (blocks as any)?.blocks || [];
-      setEntries(list);
+      setEntries((await ledgerApi.getLatestBlocks(50)).blocks || []);
     } catch (err: unknown) {
-      console.error("Ledger fetch error:", err);
-      setError(err instanceof Error ? err.message : "Failed to load audit ledger");
-      setEntries([]);
+      setError(errorText(err, "Audit ledger could not be loaded"));
     } finally {
       setLoading(false);
     }
@@ -68,15 +67,20 @@ export default function LedgerView() {
     setVerifyResult(null);
     try {
       const res = await ledgerApi.verify();
-      setVerifyResult(res.valid ? "verified" : "failed");
+      setVerifyResult(
+        res.valid
+          ? { status: "verified", text: `Chain Verified (${res.blocks_verified} blocks)` }
+          : { status: "failed", text: `Integrity failed in ${res.invalid_blocks.length} block(s)` }
+      );
     } catch (err: unknown) {
-      console.error("Verification failed:", err);
-      setVerifyResult("failed");
+      // Not being able to check is not evidence of tampering.
+      setVerifyResult({ status: "unknown", text: errorText(err, "Could not verify") });
     } finally {
       setVerifying(false);
     }
   };
 
+  const verdictColor = verifyResult?.status === "verified" ? C.green : verifyResult?.status === "failed" ? C.red : C.yellow;
   const mono = "'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace";
 
   return (
@@ -107,25 +111,16 @@ export default function LedgerView() {
                 padding: "4px 12px",
                 borderRadius: 20,
                 letterSpacing: 0.5,
-                background: verifyResult === "verified" ? `${C.green}20` : `${C.red}20`,
-                color: verifyResult === "verified" ? C.green : C.red,
-                border: `1px solid ${verifyResult === "verified" ? `${C.green}40` : `${C.red}40`}`,
+                background: `${verdictColor}20`,
+                color: verdictColor,
+                border: `1px solid ${verdictColor}40`,
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 4,
               }}
             >
-              {verifyResult === "verified" ? (
-                <>
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Chain Verified</span>
-                </>
-              ) : (
-                <>
-                  <AlertOctagon className="w-3.5 h-3.5" />
-                  <span>Integrity Failed</span>
-                </>
-              )}
+              {verifyResult.status === "verified" ? <ShieldCheck className="w-3.5 h-3.5" /> : <AlertOctagon className="w-3.5 h-3.5" />}
+              <span>{verifyResult.text}</span>
             </span>
           )}
           <button
@@ -182,10 +177,14 @@ export default function LedgerView() {
       )}
 
       {/* Ledger Table */}
-      {entries.length === 0 && !loading ? (
-        <div style={{ color: C.muted, textAlign: "center", padding: "24px 0", fontSize: 12 }}>
-          No blocks recorded yet in cryptographic ledger.
-        </div>
+      {entries.length === 0 ? (
+        loading ? (
+          <SkeletonRows rows={6} height={28} />
+        ) : (
+          <div style={{ color: C.muted, textAlign: "center", padding: "24px 0", fontSize: 12 }}>
+            {error ? "The ledger is unavailable right now." : "No blocks recorded yet."}
+          </div>
+        )
       ) : (
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
@@ -206,16 +205,7 @@ export default function LedgerView() {
                 const actorName = b.actor || "SYSTEM";
                 const prevHash = b.previous_hash || (b as any).prev || "00000000";
                 const blockHash = b.hash || (b as any).block_hash || "";
-                let tsStr = "";
-                try {
-                  if (typeof b.timestamp === "number") {
-                    tsStr = new Date(b.timestamp * 1000).toLocaleTimeString();
-                  } else if (b.timestamp) {
-                    tsStr = new Date(b.timestamp).toLocaleTimeString();
-                  }
-                } catch {
-                  tsStr = String(b.timestamp || "");
-                }
+                const tsStr = parseApiDate(b.timestamp)?.toLocaleString() || "—";
 
                 return (
                   <tr

@@ -21,8 +21,9 @@ from app.models.incident import IncidentAnalysis
 from app.services.incident_service import IncidentService
 from app.auth.jwt import get_current_active_user, TokenData
 from app.ledger.chain import LedgerEventTypes
+from app.services.agent_telemetry_service import AgentTelemetryService
 from app.services.ledger_service import LedgerService
-from app.services.gemini_service import GeminiService, GeminiServiceError
+from app.services.gemini_service import GeminiService, GeminiServiceError, gemini_service
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -811,23 +812,34 @@ async def get_incident_analyses(
 
 @router.get("/status")
 async def get_agent_status(
-    current_user: TokenData = Depends(get_current_active_user)
+    current_user: TokenData = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
-    Get status of all AI agents.
+    Registered AI agents plus execution telemetry measured from ``incident_analyses``.
+
+    ``status`` says the agent is registered with the orchestrator; ``telemetry``
+    is what it has actually done (``state="idle"`` and null rates if it never ran).
     """
     orchestrator = get_orchestrator()
-    
+    service = AgentTelemetryService(db)
+    telemetry = await service.per_agent(orchestrator.agents.keys())
+
     return {
         "agents": {
             name: {
                 "name": agent.name,
                 "type": agent.agent_type,
-                "status": "active"
+                "status": "active",
+                "telemetry": telemetry[name],
             }
             for name, agent in orchestrator.agents.items()
         },
-        "orchestrator_status": "active"
+        "orchestrator_status": "active",
+        "llm_configured": gemini_service.is_configured,
+        "telemetry_source": "incident_analyses",
+        "summary": await service.summary(),
+        "recent_activity": await service.recent_activity(orchestrator.agents.keys()),
     }
 
 

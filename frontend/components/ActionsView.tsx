@@ -9,8 +9,12 @@ import {
   RefreshCw,
   CheckCircle2,
 } from "lucide-react";
-import { playbooksApi, type Playbook, type PlaybookExecution } from "@/lib/api";
+import { incidentsApi, playbooksApi, type Incident, type Playbook, type PlaybookExecution } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import PlaybookApprovalQueue from "@/components/common/PlaybookApprovalQueue";
+import { describeExecution } from "@/components/common/PlaybookDispatchForm";
+import { useToast } from "@/components/common/Toast";
+import { SkeletonRows } from "@/components/soc/SocPrimitives";
 
 const C = {
   surface: "#0B1224",
@@ -41,6 +45,7 @@ interface DisplayAction {
 }
 
 export default function ActionsView() {
+  const toast = useToast();
   const [actions, setActions] = useState<DisplayAction[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -49,6 +54,9 @@ export default function ActionsView() {
   // Last execution per playbook, as returned by the backend (real status, not assumed success).
   const [lastExecution, setLastExecution] = useState<Record<string, PlaybookExecution>>({});
   const [queueKey, setQueueKey] = useState(0);
+  const [targetInput, setTargetInput] = useState("");
+  const [selectedIncidentId, setSelectedIncidentId] = useState("");
+  const [incidents, setIncidents] = useState<Incident[]>([]);
 
   const fetchPlaybooks = async (isRefresh = false) => {
     try {
@@ -56,7 +64,11 @@ export default function ActionsView() {
       else setLoading(true);
       setError(null);
 
-      const playbooks = await playbooksApi.list({ page_size: 50 });
+      const [playbooks, incidentList] = await Promise.all([
+        playbooksApi.list({ page_size: 50 }),
+        incidentsApi.list({ page_size: 20 }).catch(() => [] as Incident[]),
+      ]);
+      setIncidents(incidentList || []);
       const mapped: DisplayAction[] = (playbooks || []).map((p, idx) => ({
         id: p.id,
         index: idx + 1,
@@ -64,14 +76,12 @@ export default function ActionsView() {
         category: p.category || "Incident Response",
         priority: p.is_active ? "high" : "medium",
         status: p.is_active ? "ready" : "disabled",
-        stepsCount: Array.isArray(p.steps) ? p.steps.length : 3,
+        stepsCount: Array.isArray(p.steps) ? p.steps.length : 0,
         raw: p,
       }));
       setActions(mapped);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load playbooks";
-      setError(msg);
-      console.error("Playbooks API error:", err);
+      setError(errorText(err, "Playbooks could not be loaded"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -85,14 +95,23 @@ export default function ActionsView() {
   const handleExecute = async (action: DisplayAction) => {
     setExecutingId(action.id);
     try {
+      const target = targetInput.trim();
       const execution = await playbooksApi.execute(action.id, {
-        parameters: { action_name: action.label, source: "ActionsView" },
+        incident_id: selectedIncidentId || undefined,
+        parameters: {
+          action_name: action.label,
+          source: "ActionsView",
+          ...(target ? { target } : {}),
+        },
       });
       setLastExecution((prev) => ({ ...prev, [action.id]: execution }));
       setQueueKey((k) => k + 1); // a destructive step may now be waiting in the queue
+      const { text } = describeExecution(execution);
+      if (execution.status === "pending_approval") toast.warning(text, `${action.label} needs approval`);
+      else if (execution.status === "failed") toast.error(new Error(`${action.label}: ${text}`));
+      else toast.success(text, action.label);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Playbook execution failed";
-      alert(msg);
+      toast.error(err, "Playbook could not be dispatched");
     } finally {
       setExecutingId(null);
     }
@@ -111,6 +130,37 @@ export default function ActionsView() {
           )}
         </div>
         <div className="flex items-center space-x-2">
+          <input
+            type="text"
+            aria-label="Containment Target"
+            value={targetInput}
+            onChange={(e) => setTargetInput(e.target.value)}
+            placeholder="Target IP / Host / Account (e.g. 203.0.113.45)"
+            style={{
+              background: C.surface,
+              border: `1px solid ${C.border}`,
+              color: C.text,
+            }}
+            className="px-2.5 py-1.5 rounded text-xs font-mono w-64 focus:outline-none focus:border-cyan-400"
+          />
+          <select
+            aria-label="Link Incident"
+            value={selectedIncidentId}
+            onChange={(e) => setSelectedIncidentId(e.target.value)}
+            style={{
+              background: C.surface,
+              border: `1px solid ${C.border}`,
+              color: C.text,
+            }}
+            className="px-2.5 py-1.5 rounded text-xs font-mono max-w-[200px] focus:outline-none focus:border-cyan-400"
+          >
+            <option value="">No linked incident</option>
+            {incidents.map((inc) => (
+              <option key={inc.id} value={inc.id}>
+                {inc.title}
+              </option>
+            ))}
+          </select>
           <button
             onClick={() => fetchPlaybooks(true)}
             disabled={refreshing || loading}
@@ -164,14 +214,11 @@ export default function ActionsView() {
         }}
       >
         {loading && actions.length === 0 ? (
-          <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center font-mono text-xs">
-            <Loader2 className="w-6 h-6 animate-spin text-cyan-400 mb-2" />
-            LOADING AUTOMATED RESPONSE PLAYBOOKS...
-          </div>
+          <div className="p-4"><SkeletonRows rows={4} height={36} /></div>
         ) : actions.length === 0 ? (
           <div className="p-12 text-center text-slate-400 font-mono">
             <Shield className="w-10 h-10 text-slate-500 mx-auto mb-2 opacity-60" />
-            <p className="text-sm font-semibold text-slate-300">NO PLAYBOOKS CONFIGURED</p>
+            <p className="text-sm font-semibold text-slate-300">{error ? "Playbooks are unavailable right now" : "No playbooks configured"}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -238,9 +285,9 @@ export default function ActionsView() {
                       <td className="px-4 py-3">
                         <span
                           style={{
-                            background: "rgba(34,197,94,0.15)",
-                            border: "1px solid rgba(34,197,94,0.45)",
-                            color: "#22C55E",
+                            background: action.raw.is_active ? "rgba(34,197,94,0.15)" : "rgba(127,147,184,0.15)",
+                            border: `1px solid ${action.raw.is_active ? "rgba(34,197,94,0.45)" : C.border}`,
+                            color: action.raw.is_active ? C.green : C.dim,
                             fontFamily: "'JetBrains Mono', monospace",
                           }}
                           className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"
@@ -258,7 +305,7 @@ export default function ActionsView() {
                         {(
                           <button
                             onClick={() => handleExecute(action)}
-                            disabled={isExecuting}
+                            disabled={isExecuting || !action.raw.is_active}
                             style={{
                               background: `${C.accent}18`,
                               border: `1px solid ${C.accent}55`,

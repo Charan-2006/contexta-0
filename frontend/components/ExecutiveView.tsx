@@ -11,6 +11,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { reportsApi, risksApi, type ReportSummary, type Risk } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { SkeletonRows } from "@/components/soc/SocPrimitives";
 
 const C = {
   surface: "#0B1224",
@@ -46,7 +48,7 @@ export default function ExecutiveView() {
       setSummary(sumRes);
       setTopRisks((risksRes?.risks || []).slice(0, 5));
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load executive metrics");
+      setError(errorText(err, "Executive metrics could not be loaded"));
     } finally {
       setLoading(false);
     }
@@ -68,7 +70,7 @@ export default function ExecutiveView() {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to export board briefing");
+      setError(errorText(err, "Board report export failed"));
     }
   };
 
@@ -85,28 +87,28 @@ export default function ExecutiveView() {
     {
       label: "AVG BWVS RISK SCORE",
       value: summary ? `${avgBwvs.toFixed(1)} / 100` : "—",
-      sub: `${summary?.risks.by_severity.critical ?? 0} critical risks`,
+      sub: summary ? `${summary.risks.by_severity.critical ?? 0} critical risks` : "—",
       icon: AlertTriangle,
       color: avgBwvs >= 70 ? C.red : avgBwvs >= 40 ? C.warning : C.green,
     },
     {
       label: "DAILY REVENUE EXPOSURE",
       value: summary ? `${dailyImpact.toFixed(1)}L` : "—",
-      sub: `${summary?.assets.total ?? 0} tracked assets (INR/day)`,
+      sub: summary ? `${summary.assets.total} tracked assets (INR/day)` : "—",
       icon: Zap,
       color: C.warning,
     },
     {
       label: "INCIDENT RESOLUTION RATE",
       value: summary ? `${resolutionRate}%` : "—",
-      sub: `${openIncidents} open · ${summary?.incidents.resolved ?? 0} resolved`,
+      sub: summary ? `${openIncidents} open · ${summary.incidents.resolved} resolved` : "—",
       icon: CheckCircle,
       color: C.green,
     },
     {
       label: "AUDIT LEDGER STATUS",
       value: summary ? (ledgerValid ? "VERIFIED" : "CHECK") : "—",
-      sub: `${summary?.ledger_blocks.count ?? 0} blocks · ${summary?.security_logs.total ?? 0} logs`,
+      sub: summary ? `${summary.ledger_blocks.count} blocks · ${summary.security_logs.total} logs` : "—",
       icon: BarChart3,
       color: ledgerValid ? C.accent : C.red,
     },
@@ -208,7 +210,7 @@ export default function ExecutiveView() {
               ))}
             <div className="flex justify-between items-center pt-1 font-bold">
               <span className="text-white uppercase tracking-wider text-xs">Total Daily Revenue At Risk</span>
-              <span className="text-amber-400 text-base">{dailyImpact.toFixed(2)}L INR/day</span>
+              <span className="text-amber-400 text-base">{summary ? `${dailyImpact.toFixed(2)}L INR/day` : "—"}</span>
             </div>
           </div>
         </div>
@@ -218,8 +220,10 @@ export default function ExecutiveView() {
             TOP BUSINESS-WEIGHTED RISKS
           </div>
           <div className="space-y-2.5">
-            {topRisks.length === 0 ? (
-              <div className="text-xs text-slate-400 font-mono">No prioritized risks recorded.</div>
+            {loading && topRisks.length === 0 ? (
+              <SkeletonRows rows={5} height={26} />
+            ) : topRisks.length === 0 ? (
+              <div className="text-xs text-slate-400 font-mono">{error ? "Unavailable right now." : "No prioritized risks recorded."}</div>
             ) : (
               topRisks.map((risk) => {
                 const score = Math.round(risk.bwvs_score ?? risk.priority_score ?? 0);

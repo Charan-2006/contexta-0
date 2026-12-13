@@ -1,0 +1,26 @@
+# Secrets and local state must never be baked into an image
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite*
+*.log
+
+# Environments and caches
+.venv
+venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.coverage
+htmlcov
+
+# Not needed at runtime (ml/artifacts is: the API serves those models)
+tests
+ml/data
+.git
+.gitignore
+.dockerignore
+Dockerfile
+docker-compose*.yml

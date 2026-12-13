@@ -1,184 +1,171 @@
 # CONTEXTA - Production Deployment Guide
 
-This document provides step-by-step instructions for deploying Contexta to production environments:
-- **Frontend**: [Vercel](https://vercel.com/) (Next.js 14 App Router)
-- **Backend**: [Render](https://render.com/) or [Railway](https://railway.app/) (FastAPI / Python 3.11+)
-- **Database**: Managed PostgreSQL 15+ (Render PostgreSQL, Railway PostgreSQL, Neon, or Supabase)
-- **Cache**: Managed Redis 7+ (Upstash Redis, Redis Cloud, or Render/Railway Redis)
+Three supported setups:
+
+1. [Docker Compose](#2-docker-compose) on one host
+2. [Render](#3-render) or [Railway](#4-railway) for the backend, with managed PostgreSQL and Redis
+3. [Vercel](#5-frontend-on-vercel) for the frontend
+
+The browser only talks to the frontend. `/api/*` is proxied on the server to `BACKEND_INTERNAL_URL`.
 
 ---
 
-## 1. Pre-Flight Checklist
+## 1. Before You Deploy
 
-Before deploying to production, ensure the following requirements are fulfilled:
+- [ ] **Generate two different secrets** for `SECRET_KEY` and `JWT_SECRET_KEY`:
+  `python -c "import secrets; print(secrets.token_hex(32))"`.
+  The API refuses to start if either is shorter than 32 characters or contains placeholder text.
+- [ ] **Set** `APP_ENV=production` and `DEBUG=false`. This turns off the API docs, automatic table creation, the
+  log generator, reseeding and anonymous access to the network map.
+- [ ] **Decide about sample data.** An empty database is filled with sample assets, risks and incidents unless
+  `SEED_DEMO_DATA=false`. Set it to `false` **before the first start** if the system will hold real data.
+- [ ] **Run one backend process.** The scheduler and the digital twin live inside it. `--workers 4` would run every
+  scheduled job four times and give each worker its own copy of the twin.
+- [ ] **Review open registration.** Anyone who can reach the site can create an analyst account.
 
-- [ ] **Generate Strong Secrets**:
-  - `SECRET_KEY`: High-entropy string (minimum 64 hex characters).
-  - `JWT_SECRET_KEY`: High-entropy string (minimum 64 hex characters).
-  - Generate using: `python -c "import secrets; print(secrets.token_hex(32))"`
-- [ ] **Production Flags**:
-  - Set `APP_ENV=production`
-  - Set `DEBUG=false`
-- [ ] **Strict CORS Allowed Origins**:
-  - Set `CORS_ORIGINS` to the exact Vercel frontend domain (e.g. `["https://contexta.vercel.app"]`).
-  - Never use wildcard `*` with credentials in production.
-- [ ] **Database Migrations**:
-  - Run `alembic upgrade head` during deployment build/release step.
-  - Startup `create_all()` is gated and will NOT execute when `APP_ENV=production`.
-- [ ] **AI Multi-Agent API Key**:
-  - Set `GEMINI_API_KEY` in backend environment variables.
-  - Contexta has deterministic fallbacks if the key is empty or quota is exceeded.
+| Backend variable | Value | Notes |
+| ---------------- | ----- | ----- |
+| `APP_ENV` / `DEBUG` | `production` / `false` | |
+| `SECRET_KEY`, `JWT_SECRET_KEY` | generated | Required |
+| `DATABASE_URL` | `postgresql+asyncpg://user:pass@host:5432/db` | Required; also used by Alembic |
+| `DATABASE_SYNC_URL` | `postgresql://user:pass@host:5432/db` | Required |
+| `REDIS_URL` | `redis://host:6379/0` | Without Redis, revoked tokens become valid again after a restart |
+| `CORS_ORIGINS` | `[]` | List an origin only if a browser calls the API directly |
+| `SEED_DEMO_DATA` | `true` / `false` | See above |
+| `GEMINI_API_KEY` | optional | Empty = rule-based fallback |
+| `FIREWALL_API_URL`, `EDR_API_URL`, `SOAR_WEBHOOK_URL`, `SOAR_API_TOKEN` | optional | Unset = approved actions are dry runs |
+| `RATE_LIMIT_PER_MINUTE` | `100` | See [client addresses](#6-client-addresses-and-rate-limits) |
+
+If your provider's URL has `?sslmode=require`, use `?ssl=require` in `DATABASE_URL`: the async driver does not
+accept `sslmode`. Keep `sslmode` in `DATABASE_SYNC_URL`.
 
 ---
 
-## 2. Backend & Database Deployment (Render)
+## 2. Docker Compose
 
-### Step 2.1: Create Managed PostgreSQL
-1. Go to [Render Dashboard](https://dashboard.render.com/) -> **New** -> **PostgreSQL**.
-2. Set Name: `contexta-postgres`.
-3. Database: `contexta_db`.
-4. User: `contexta_user`.
-5. Version: `15` or newer.
-6. Note the **Internal Database URL** (e.g., `postgres://contexta_user:pass@dpg-...:5432/contexta_db`).
-7. Convert the URL scheme prefix to `postgresql+asyncpg://` for SQLAlchemy async driver.
+```bash
+cp .env.example .env     # set SECRET_KEY, JWT_SECRET_KEY, POSTGRES_PASSWORD
+docker compose up -d --build
+docker compose exec backend python scripts/create_admin.py --email you@example.com --username you
+```
 
-### Step 2.2: Create Managed Redis
-1. Go to **New** -> **Redis**.
-2. Name: `contexta-redis`.
-3. Note the **Internal Redis URL** (e.g., `redis://red-...:6379`).
+The frontend is on port 3000. The API listens on the host's loopback only (`127.0.0.1:8000`); PostgreSQL and Redis
+are not published. The backend applies migrations each time it starts.
 
-### Step 2.3: Deploy FastAPI Web Service
-1. Go to **New** -> **Web Service** -> Connect your GitHub repository (`contexta`).
-2. Configure settings:
-   - **Root Directory**: `backend`
-   - **Runtime**: `Python 3`
-   - **Build Command**:
-     ```bash
-     pip install --upgrade pip && pip install -r requirements.txt && alembic upgrade head
-     ```
-   - **Start Command**:
-     ```bash
-     uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 4
-     ```
-3. Add Environment Variables:
+**Upgrading an older copy of this stack:** PostgreSQL keeps the password from when its volume was created, so put
+that old password in `.env` (it was `contexta_password` if you never set one), then change it with `ALTER USER`.
+
+**TLS:** put a reverse proxy (Caddy, nginx, Traefik) on the host in front of port 3000 and add this to `.env`:
+
+```
+FRONTEND_BIND=127.0.0.1
+TRUSTED_PROXY_HOPS=1
+RATE_LIMIT_PER_MINUTE=200
+```
+
+The proxy must append the client address to `X-Forwarded-For`. Caddy does; in nginx use
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+
+---
+
+## 3. Render
+
+1. **New -> PostgreSQL**, version 15 or newer. Copy the internal URL.
+2. **New -> Key Value** (Redis). Copy the internal URL.
+3. **New -> Web Service** from the repository:
+   - Root Directory: `backend`
+   - Build Command: `pip install -r requirements.txt`
+   - Start Command: `python -m alembic upgrade head && python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+   - Health Check Path: `/health`
+   - Environment: set Python to 3.11 (`PYTHON_VERSION`, for example `3.11.9`)
+4. Add the variables from section 1. Change the `postgres://` prefix of the database URL to
+   `postgresql+asyncpg://` for `DATABASE_URL` and to `postgresql://` for `DATABASE_SYNC_URL`.
+5. Create the first admin from the service's **Shell**:
+   `python scripts/create_admin.py --email you@example.com --username you`
+
+---
+
+## 4. Railway
+
+1. Create a project with **PostgreSQL** and **Redis**, then add the GitHub repository with Root Directory `backend`.
+   The `Dockerfile` there is used automatically and applies migrations on start.
+2. Add the variables from section 1. Build the database URLs from their parts, because
+   `${{Postgres.DATABASE_URL}}` already contains a scheme:
+
+```
+DATABASE_URL=postgresql+asyncpg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}
+DATABASE_SYNC_URL=${{Postgres.DATABASE_URL}}
+REDIS_URL=${{Redis.REDIS_URL}}
+```
+
+3. Create the first admin from a shell in the running service, with the command in section 3.
+
+---
+
+## 5. Frontend on Vercel
+
+1. Import the repository with Root Directory `frontend` and the Next.js preset.
+2. Add environment variables:
 
 | Variable | Value | Notes |
 | -------- | ----- | ----- |
-| `APP_NAME` | `Contexta` | Platform name |
-| `APP_ENV` | `production` | Enables production safeguards |
-| `DEBUG` | `false` | Disables debug mode and autoreload |
-| `SECRET_KEY` | *(generated secret token)* | Cryptographic session key |
-| `JWT_SECRET_KEY` | *(generated secret token)* | Access & Refresh JWT signing key |
-| `JWT_ALGORITHM` | `HS256` | Token algorithm |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `480` | 8 hours session duration |
-| `DATABASE_URL` | `postgresql+asyncpg://<user>:<password>@<host>/<db>` | Async PostgreSQL URL |
-| `DATABASE_SYNC_URL` | `postgresql://<user>:<password>@<host>/<db>` | Sync PostgreSQL URL for Alembic |
-| `REDIS_URL` | `redis://<redis_host>:6379/0` | Managed Redis instance |
-| `GEMINI_API_KEY` | *(your Google Gemini API Key)* | Free or Paid Tier key |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Fast, high-accuracy reasoning |
-| `CORS_ORIGINS` | `["https://your-frontend.vercel.app"]` | Your Vercel frontend URL |
-| `LOG_LEVEL` | `INFO` | Standard structured JSON logs |
+| `BACKEND_INTERNAL_URL` | `https://your-backend.onrender.com` | No `/api` suffix. Server only |
+| `TRUSTED_PROXY_HOPS` | `1` | Vercel sets `X-Forwarded-For` itself |
+| `NEXT_PUBLIC_API_URL` | `/api` | The default; leave it unset or keep this value |
 
-4. Configure Health Check Path:
-   - **Health Check Path**: `/health` (or `/api/admin/health`)
+3. Deploy. Never put a secret in a `NEXT_PUBLIC_*` variable: those are compiled into the browser bundle.
+
+Agent analysis with Gemini can take longer than a short function timeout. If analyses end in a 504, raise the
+function's maximum duration in the Vercel project.
 
 ---
 
-## 3. Alternative Backend Deployment (Railway)
+## 6. Client Addresses and Rate Limits
 
-1. Go to [Railway.app](https://railway.app/) and create a **New Project**.
-2. Add **PostgreSQL** plugin and **Redis** plugin from the catalog.
-3. Add **GitHub Repo** service:
-   - **Root Directory**: `backend`
-   - **Build Command**: `pip install -r requirements.txt && alembic upgrade head`
-   - **Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-4. In Service Variables, reference Railway plugin variables:
-   - `DATABASE_URL`: `postgresql+asyncpg://${{Postgres.DATABASE_URL}}`
-   - `DATABASE_SYNC_URL`: `${{Postgres.DATABASE_URL}}`
-   - `REDIS_URL`: `${{Redis.REDIS_URL}}`
-   - Add `JWT_SECRET_KEY`, `APP_ENV=production`, `DEBUG=false`, and `CORS_ORIGINS`.
+The API limits requests per client address: 100 a minute, and 10 a minute for login, registration and agent
+analysis. Behind proxies it must learn the real address without trusting forged headers.
 
----
+| Setup | Settings | Effect |
+| ----- | -------- | ------ |
+| Compose, no TLS proxy | Defaults | Everyone shares one address. Forged headers do nothing |
+| Compose behind a TLS proxy | `TRUSTED_PROXY_HOPS=1`, `FRONTEND_BIND=127.0.0.1` | Limits per real client |
+| Vercel + private backend | `TRUSTED_PROXY_HOPS=1`, backend `FORWARDED_ALLOW_IPS=*` | Limits per real client |
+| Vercel + public backend | Leave `FORWARDED_ALLOW_IPS` unset | Users share proxy addresses; raise `RATE_LIMIT_PER_MINUTE` |
 
-## 4. Frontend Deployment (Vercel)
-
-### Step 4.1: Import Project into Vercel
-1. Log in to [Vercel](https://vercel.com/) -> **Add New...** -> **Project**.
-2. Select your GitHub repository (`contexta`).
-3. Set **Root Directory** to `frontend`.
-4. Framework Preset: **Next.js**.
-
-### Step 4.2: Configure Environment Variables
-In the Vercel project settings under **Environment Variables**, add:
-
-| Key | Value | Description |
-| --- | ----- | ----------- |
-| `NEXT_PUBLIC_API_URL` | `https://your-backend-service.onrender.com/api` | Backend API URL including `/api` prefix |
-| `NEXT_PUBLIC_TOKEN_KEY` | `contexta_access_token` | Storage key for JWT token |
-| `NEXT_PUBLIC_REFRESH_TOKEN_KEY` | `contexta_refresh_token` | Storage key for refresh token |
-
-### Step 4.3: Deploy
-1. Click **Deploy**.
-2. Vercel will install dependencies (`npm install`), compile static assets (`next build`), and provide a production URL (e.g. `https://contexta.vercel.app`).
-3. Copy this URL and update the backend's `CORS_ORIGINS` variable.
+**Do not set `FORWARDED_ALLOW_IPS=*` on a backend that the internet can reach directly.** Anyone could then send a
+different `X-Forwarded-For` with each request and get around the login limit.
 
 ---
 
-## 5. Post-Deployment Verification
-
-### 5.1: Health Check Endpoints
-
-Execute curl tests against your deployed backend:
+## 7. Verify the Deployment
 
 ```bash
-# General application health
-curl -s https://your-backend.onrender.com/health | jq
+BACKEND=http://127.0.0.1:8000     # or https://your-backend.onrender.com
 
-# Administrative subsystem health (DB + Redis + Ledger)
-curl -s https://your-backend.onrender.com/api/admin/health | jq
-
-# Machine Learning telemetry health
-curl -s https://your-backend.onrender.com/api/ml/health | jq
+curl -s $BACKEND/health                  # {"status":"healthy","service":"contexta","version":"1.0.0"}
+curl -s $BACKEND/health/detailed         # database, ledger and digital_twin "healthy"
+curl -s $BACKEND/api/ml/health           # three models loaded
+curl -s -o /dev/null -w '%{http_code}\n' $BACKEND/docs              # 404
+curl -s -o /dev/null -w '%{http_code}\n' $BACKEND/api/twin/export   # 401
 ```
 
-Expected Response from `/health`:
-```json
-{
-  "status": "healthy",
-  "app_name": "Contexta",
-  "version": "1.0.0",
-  "environment": "production"
-}
-```
+Then sign in at the frontend with the admin you created and check that:
 
-### 5.2: Public CVE & Risk Feed Verification
-```bash
-# Verify public CVE stats
-curl -s https://your-backend.onrender.com/api/cves/public/stats | jq
+- **Audit Ledger** shows the chain as verified.
+- **Agents & Model Health** lists three models and its test inference buttons return a result.
+- **Response Playbooks**: starting *Block Malicious IP* with a test address such as `203.0.113.10` ends in
+  `PENDING APPROVAL`, and approving it as the same user is refused. Reject it afterwards.
 
-# Verify public Top-10 risks
-curl -s https://your-backend.onrender.com/api/risks/top10/public | jq
-```
-
-### 5.3: End-to-End SOC Dashboard Verification
-1. Navigate to `https://your-frontend.vercel.app/login`.
-2. Sign in with pre-seeded demo credentials:
-   - Email: `demo-user@contexta.io`
-   - Password: `demo12345`
-3. Verify that:
-   - **Executive Dashboard**: Renders real-time KPI metrics, active alerts, and top 10 risks.
-   - **Assets View**: Displays 15 infrastructure assets.
-   - **Risks View**: Displays filtered CVE vulnerabilities and BWVS calculations.
-   - **Digital Twin**: Attack simulation executes and renders path traversal.
-   - **Ledger View**: Displays block sequence and validates integrity (`GET /api/ledger/verify`).
-   - **Playbooks**: Action execution completes and posts an event to the blockchain ledger.
+The full browser test works against any deployment that shows sample data:
+`BASE_URL=https://your-frontend E2E_EMAIL=... E2E_PASSWORD=... npx playwright test` from `frontend/`.
 
 ---
 
-## 6. Production Security Recommendations
+## 8. Operations
 
-1. **Secret Rotation**: Rotate `JWT_SECRET_KEY` every 90 days.
-2. **Rate Limiting**: Contexta uses Redis-backed rate limiting on `/api/auth/login` to prevent brute force attacks. Ensure Redis connectivity is monitored.
-3. **HTTPS Everywhere**: Vercel and Render automatically terminate TLS/SSL. Ensure all communication is enforced over HTTPS.
-4. **Offline Resilience**: If external CISA/NVD feeds experience downtime or rate limiting, Contexta automatically loads `sample_cves.json`, ensuring SOC analysts always have full vulnerability visibility.
-
+- **Backups:** back up PostgreSQL. It holds everything, including the audit ledger.
+- **Secret rotation:** changing `JWT_SECRET_KEY` signs everyone out.
+- **Monitoring:** scrape `/metrics`. It needs no login, so do not expose it to the internet. `/health` only shows that
+  the process is up; `/health/detailed` also checks the database and the ledger.
+- **Growth:** every risk recalculation adds rows to `risk_scores`. Prune old rows from time to time.
+- **Feeds:** if CISA or NVD cannot be reached, the bundled `sample_cves.json` is used, so CVE data may be old.

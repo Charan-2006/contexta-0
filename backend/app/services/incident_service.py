@@ -119,6 +119,34 @@ class IncidentService:
         logger.info("Created incident", id=str(incident.id), title=title)
         return incident
     
+    async def attach_linked_risks(self, incidents: List[Incident]) -> List[Incident]:
+        """
+        Attach response-only ``linked_risk`` (calculated BWVS plus its six
+        factors) to incidents that reference a risk; ``None`` for the rest.
+        """
+        from app.services.risk_service import RiskService
+
+        ids = {i.risk_id for i in incidents if i.risk_id}
+        risks: Dict[Any, Risk] = {}
+        if ids:
+            rows = (await self.db.execute(
+                select(Risk)
+                .options(selectinload(Risk.cve), selectinload(Risk.asset))
+                .where(Risk.id.in_(ids))
+            )).scalars().all()
+            risks = {r.id: r for r in await RiskService(self.db).attach_details(list(rows))}
+        for incident in incidents:
+            risk = risks.get(incident.risk_id)
+            incident.linked_risk = {
+                "id": risk.id,
+                "title": risk.title,
+                "bwvs_score": risk.bwvs_score or 0.0,
+                "cve_id": risk.cve.cve_id if risk.cve else None,
+                "asset_name": risk.asset.name if risk.asset else None,
+                "bwvs_components": risk.bwvs_components,
+            } if risk else None
+        return incidents
+
     async def get_by_id(self, id: UUID) -> Optional[Incident]:
         """Get incident by ID with related data."""
         uid = to_uuid(id)

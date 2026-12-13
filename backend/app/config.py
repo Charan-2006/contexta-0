@@ -8,7 +8,7 @@ Environment variables are loaded from .env file or system environment.
 from functools import lru_cache
 from typing import List, Optional
 from pydantic_settings import BaseSettings
-from pydantic import Field
+from pydantic import Field, field_validator
 import json
 
 
@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     fake_logs_per_batch: int = Field(default=50, env="FAKE_LOGS_PER_BATCH")
     fake_log_enabled: bool = Field(default=True, env="FAKE_LOG_ENABLED")
     
+    # Sample inventory / CVE-derived risks / incidents loaded into an empty database.
+    # Turn off for a deployment that will hold real data; playbooks are always installed.
+    seed_demo_data: bool = Field(default=True, env="SEED_DEMO_DATA")
+
     # Logging
     log_level: str = Field(default="INFO", env="LOG_LEVEL")
     log_format: str = Field(default="json", env="LOG_FORMAT")
@@ -95,6 +99,14 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(default=100, env="RATE_LIMIT_PER_MINUTE")
     # Stricter limit for login, register and agent analysis
     rate_limit_sensitive_per_minute: int = Field(default=10, env="RATE_LIMIT_SENSITIVE_PER_MINUTE")
+
+    @field_validator("gemini_api_key", "nvd_api_key", mode="after")
+    @classmethod
+    def _ignore_placeholder_api_key(cls, value: Optional[str]) -> Optional[str]:
+        """Treat an unedited ``.env.example`` placeholder ("your-...") as not configured."""
+        if value and value.strip().lower().startswith("your-"):
+            return ""
+        return value
 
     def validate_production_secrets(self) -> None:
         """
@@ -131,11 +143,21 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        """Parse CORS origins from JSON string to list."""
+        """
+        CORS origins from a JSON array or a comma-separated string.
+
+        A malformed value never falls back to a localhost origin.
+        """
+        raw = (self.cors_origins or "").strip()
         try:
-            return json.loads(self.cors_origins)
+            parsed = json.loads(raw)
         except json.JSONDecodeError:
-            return ["http://localhost:3000"]
+            parsed = raw.strip("[]").split(",")
+        if isinstance(parsed, str):
+            parsed = [parsed]
+        if not isinstance(parsed, list):
+            return []
+        return [o for o in (str(p).strip().strip("\"'") for p in parsed) if o]
     
     class Config:
         env_file = ".env"

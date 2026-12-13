@@ -882,9 +882,18 @@ class DatabaseSeeder:
         await self.db.flush()
     
     async def seed_users(self) -> List[User]:
-        """Seed demo and admin users if they do not exist."""
+        """
+        Seed demo and admin users if they do not exist (development only).
+
+        Their passwords are public (they are in this file), so this refuses to run in
+        production: use ``scripts/create_admin.py`` there.
+        """
+        from app.config import get_settings
         from app.models.user import User, UserRole
         from app.auth.password import hash_password
+
+        if get_settings().app_env.lower() == "production":
+            raise RuntimeError("Demo users must not be created in production")
         
         users_to_seed = [
             {
@@ -1145,7 +1154,16 @@ async def run_startup_seed(db: AsyncSession) -> Optional[Dict[str, Any]]:
     Returns:
         Seeding summary if seeded, None if skipped
     """
+    from app.config import get_settings
+
     seeder = DatabaseSeeder(db)
+
+    if not get_settings().seed_demo_data:
+        # Response playbooks are product content, not sample data.
+        await seeder.seed_playbooks()
+        await db.commit()
+        logger.info("Demo data seeding disabled (SEED_DEMO_DATA=false)")
+        return None
     
     needs_seed, counts = await seeder.needs_seeding()
     

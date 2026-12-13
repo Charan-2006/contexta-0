@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { useTheme } from "@/contexts/ThemeContext";
 import { settingsApi } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { useToast } from "@/components/common/Toast";
 
 const C = {
   surface: "#0B1224",
@@ -78,6 +80,7 @@ const INITIAL_SETTINGS: SettingsState = {
 
 export default function SettingsView() {
   const { theme, setTheme } = useTheme();
+  const toast = useToast();
 
   const [settings, setSettings] = useState<SettingsState>(INITIAL_SETTINGS);
   const [loading, setLoading] = useState(true);
@@ -102,7 +105,7 @@ export default function SettingsView() {
         }
       } catch (err: unknown) {
         if (!active) return;
-        setErrorMessage(err instanceof Error ? err.message : "Failed to load persisted settings");
+        setErrorMessage(errorText(err, "Settings could not be loaded"));
       } finally {
         if (active) setLoading(false);
       }
@@ -137,9 +140,8 @@ export default function SettingsView() {
       setTimeout(() => setSaveStatus("idle"), 3000);
     } catch (err: unknown) {
       setSaveStatus("error");
-      setErrorMessage(
-        err instanceof Error ? err.message : "Failed to persist configuration to backend"
-      );
+      setErrorMessage(errorText(err, "Settings were not saved"));
+      toast.error(err, "Settings were not saved");
     }
   };
 
@@ -322,9 +324,13 @@ export default function SettingsView() {
             AUTHENTICATION & SESSION SECURITY
           </h2>
         </div>
+        <p className="text-[11px] text-slate-400 mb-2">
+          These values are stored as preferences only. The server does not enforce 2FA yet, and token lifetime and log level
+          are set with environment variables.
+        </p>
         <div className="space-y-2.5 text-xs font-mono">
           <div className="flex items-center justify-between pb-2 border-b" style={{ borderColor: "rgba(99,102,241,0.15)" }}>
-            <span className="text-slate-300">Enforce Hardware Token / 2FA</span>
+            <span className="text-slate-300">Require hardware token / 2FA (preference)</span>
             <input
               type="checkbox"
               checked={settings.twoFactorAuth}

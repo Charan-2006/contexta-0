@@ -62,7 +62,7 @@ async def create_incident(
         user_id=current_user.user_id
     )
     
-    return incident
+    return (await incident_service.attach_linked_risks([incident]))[0]
 
 
 @router.get("/", response_model=List[IncidentResponse])
@@ -102,7 +102,7 @@ async def list_incidents(
         severity=severity
     )
     
-    return incidents
+    return await incident_service.attach_linked_risks(incidents)
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)
@@ -124,7 +124,7 @@ async def get_incident(
             detail="Incident not found"
         )
     
-    return incident
+    return (await incident_service.attach_linked_risks([incident]))[0]
 
 
 @router.put("/{incident_id}", response_model=IncidentResponse)
@@ -153,7 +153,7 @@ async def update_incident(
     
     # Ledger: IncidentService.update_incident records "incident_updated" to ledger_blocks.
 
-    return incident
+    return (await incident_service.attach_linked_risks([incident]))[0]
 
 
 @router.post("/{incident_id}/start")

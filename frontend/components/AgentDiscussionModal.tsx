@@ -4,7 +4,7 @@ import React from "react";
 import { X, Shield, Search, Database, Briefcase, Activity } from "lucide-react";
 
 interface AgentMessage {
-  agent: "analyst" | "intel" | "forensics" | "business" | "response";
+  agent: string;
   message: string;
   timestamp: string;
 }
@@ -34,7 +34,7 @@ const C = {
   red: "#EF4444",
 };
 
-const AGENT_COLORS = {
+const AGENT_COLORS: Record<string, string> = {
   analyst: C.cyan,
   intel: C.purple,
   forensics: C.warning,
@@ -159,6 +159,9 @@ export default function AgentDiscussionModal({
             </div>
           ) : (
             <div className="space-y-3">
+              {messages.length === 0 && (
+                <p className="text-xs text-slate-400 text-center py-12">No agent output to show.</p>
+              )}
               {displayedMessages.map((msg, index) => {
                 const color = AGENT_COLORS[msg.agent] || C.cyan;
                 return (

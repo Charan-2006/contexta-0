@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { LinkedRisk } from "@/lib/api";
 
 export const C = {
   bg: "#060B1A",
@@ -40,22 +41,15 @@ export const SEV_COLORS: Record<string, string> = {
   LOW: C.green,
 };
 
-export interface AgentMetadata {
-  id: string;
-  name: string;
-  role: string;
-  color: string;
-  status: "ACTIVE" | "STANDBY" | string;
-}
-
-export const AGENTS: AgentMetadata[] = [
-  { id: "recon", name: "Recon Analyst", role: "Threat Reconnaissance", color: C.cyan, status: "ACTIVE" },
-  { id: "vuln", name: "Vuln Assessor", role: "CVE Correlation", color: C.purple, status: "ACTIVE" },
-  { id: "forensic", name: "Forensic Investigator", role: "Evidence Collection", color: C.blue, status: "ACTIVE" },
-  { id: "response", name: "Response Orchestrator", role: "Playbook Execution", color: C.teal, status: "ACTIVE" },
-  { id: "intel", name: "OSINT Collector", role: "Threat Intelligence Feed", color: C.indigo, status: "STANDBY" },
-  { id: "risk", name: "Business Risk Scorer", role: "BWVS Calculation", color: C.blue, status: "ACTIVE" },
-];
+/** Display metadata for the five orchestrator agents (keys match the backend). */
+export const AGENT_META: Record<string, { label: string; role: string; color: string }> = {
+  analyst: { label: "Security Analyst", role: "Triage and classification", color: C.cyan },
+  intel: { label: "Threat Intelligence", role: "Attribution and IOC correlation", color: C.purple },
+  forensics: { label: "Digital Forensics", role: "Evidence and timeline", color: C.blue },
+  business: { label: "Business Impact", role: "Financial and compliance impact", color: C.warning },
+  response: { label: "Response Coordinator", role: "Containment planning", color: C.teal },
+  consensus: { label: "Consensus", role: "Cross-agent agreement", color: C.green },
+};
 
 export type NavTabId =
   | "dashboard"
@@ -82,28 +76,52 @@ export interface NavItem {
 
 export interface ThreatRow {
   id: string;
+  title: string;
+  /** Attack category derived from the incident's own text; "Other" if nothing matches. */
   type: string;
   severity: string;
+  /** Affected asset name, or a plain statement that none is linked. */
   src: string;
-  dst: string;
-  port: number;
-  bwvs: number;
+  assetIds: string[];
   ts: string;
   status: string;
-  agent: string;
-  cve: string | null;
-  title?: string;
+  /** Calculated risk this incident was raised from; null when it is not linked to one. */
+  risk: LinkedRisk | null;
+}
+
+const CLOSED_STATUSES = new Set(["RESOLVED", "CLOSED"]);
+export const isOpenThreat = (t: ThreatRow): boolean => !CLOSED_STATUSES.has(t.status);
+
+const ATTACK_PATTERNS: ReadonlyArray<readonly [(typeof ATTACK_TYPES)[number], RegExp]> = [
+  ["DDoS", /ddos|denial.?of.?service|\bflood/i],
+  ["BruteForce", /brute.?force|credential.?stuff|password.?spray|failed login/i],
+  ["SQLi", /sql.?inject|sqli\b|union.?select/i],
+  ["Ransomware", /ransom|lockbit|blackcat/i],
+  ["Phishing", /phish|social.?engineer/i],
+  ["PortScan", /port.?scan|syn.?scan|reconnaissance|\bnmap\b/i],
+  ["Bot", /\bbot(net)?\b|\bc2\b|beacon|command.?and.?control/i],
+  ["Infiltration", /infiltrat|lateral.?movement|exfiltrat|privilege.?escalat/i],
+];
+
+export function classifyIncident(...texts: Array<string | null | undefined>): string {
+  const text = texts.filter(Boolean).join(" ");
+  return ATTACK_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0] ?? "Other";
 }
 
 export interface AuditBlockSummary {
+  index: number;
   hash: string;
   prev: string;
   op: string;
-  operation?: string;
-  previous_hash?: string;
   actor: string;
   ts: string;
-  verified: boolean;
+}
+
+/** Whether the dashboard's own polling currently reaches the backend. */
+export interface FeedStatus {
+  loaded: boolean;
+  failed: string[];
+  error: string | null;
 }
 
 export interface AgentLogEntry {
@@ -112,7 +130,6 @@ export interface AgentLogEntry {
   agent: string;
   msg: string;
   color: string;
-  at: number;
 }
 
 export interface DiscussionMessage {
@@ -160,25 +177,6 @@ export interface CveStats {
   high: number;
   exploited: number;
   kev: number;
-}
-
-export interface AgentHealthItem {
-  id: string;
-  name: string;
-  color: string;
-  status: string;
-  score: number;
-  health: "OPTIMAL" | "HEALTHY" | "DEGRADED";
-  lastMsg: string;
-}
-
-export interface AiAgentHealthSummary {
-  overallScore: number;
-  activeCount: number;
-  totalAgents: number;
-  throughputPerMin: number;
-  avgRecencySec: number;
-  perAgent: AgentHealthItem[];
 }
 
 export const clamp = (value: number, min: number, max: number): number =>

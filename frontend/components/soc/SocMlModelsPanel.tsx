@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { mlApi, type MlHealth, type MlModelTelemetry } from "@/lib/api";
-import { Badge } from "./SocPrimitives";
+import { errorText } from "@/lib/errors";
+import SocMlInferenceTest from "./SocMlInferenceTest";
+import { Badge, ErrorNote, SkeletonRows } from "./SocPrimitives";
 import { C } from "./types";
 
 export const ML_METRIC_LABELS: ReadonlyArray<readonly [keyof MlModelTelemetry, string]> = [
@@ -46,6 +48,8 @@ interface SocMlModelsPanelProps {
   error?: string | null;
   compact?: boolean;
   autoLoad?: boolean;
+  /** When set, shows the live test-inference controls; called after each prediction. */
+  onInference?: () => void;
 }
 
 export default function SocMlModelsPanel({
@@ -53,6 +57,7 @@ export default function SocMlModelsPanel({
   error: controlledError,
   compact = false,
   autoLoad = false,
+  onInference,
 }: SocMlModelsPanelProps) {
   const [internalHealth, setInternalHealth] = useState<MlHealth | null>(null);
   const [internalError, setInternalError] = useState<string | null>(null);
@@ -70,7 +75,7 @@ export default function SocMlModelsPanel({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setInternalError(err instanceof Error ? err.message : "ML health endpoint unreachable");
+          setInternalError(errorText(err, "ML health endpoint unreachable"));
         }
       });
     return () => {
@@ -82,18 +87,15 @@ export default function SocMlModelsPanel({
   const error = controlledError !== undefined ? controlledError : internalError;
 
   if (error && !health) {
-    return (
-      <div style={{ color: C.yellow, fontSize: 11, lineHeight: 1.5 }}>
-        ML service unreachable — no model metrics to show. ({error})
-      </div>
-    );
+    return <ErrorNote message={`No model metrics to show. ${error}`} />;
   }
   if (!health) {
-    return <div style={{ color: C.muted, fontSize: 11 }}>Loading model telemetry…</div>;
+    return <SkeletonRows rows={3} height={72} />;
   }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      {onInference && <SocMlInferenceTest onInference={onInference} />}
       {(health.models || []).map((m) => {
         const color = ML_MODEL_COLORS[m.key] || C.cyan;
         const metrics = ML_METRIC_LABELS.filter(([k]) => typeof m[k] === "number");

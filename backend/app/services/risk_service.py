@@ -21,6 +21,12 @@ from app.risk_engine.bwvs import BWVSCalculator
 logger = structlog.get_logger()
 
 
+BWVS_COMPONENT_FIELDS = (
+    "cvss_score", "exploit_activity", "exposure_level",
+    "asset_criticality", "business_impact", "ai_relevance", "final_bwvs",
+)
+
+
 class RiskService:
     """
     Service for managing risks and calculating Top 10.
@@ -393,6 +399,47 @@ class RiskService:
             .limit(limit)
         )
         return list(result.scalars().all())
+
+    async def attach_details(self, risks: List[Risk]) -> List[Risk]:
+        """
+        Attach response-only details to risks loaded with ``cve``/``asset``:
+        ``bwvs_components`` (the six factors of the latest stored calculation),
+        ``cve_data`` and ``asset_data``. Nothing is written to the database.
+        """
+        if not risks:
+            return risks
+        latest = (
+            select(RiskScore.risk_id, func.max(RiskScore.calculation_timestamp).label("ts"))
+            .where(RiskScore.risk_id.in_([r.id for r in risks]))
+            .group_by(RiskScore.risk_id)
+            .subquery()
+        )
+        rows = (await self.db.execute(
+            select(RiskScore).join(latest, and_(
+                RiskScore.risk_id == latest.c.risk_id,
+                RiskScore.calculation_timestamp == latest.c.ts,
+            ))
+        )).scalars().all()
+        scores = {row.risk_id: row for row in rows}
+
+        for risk in risks:
+            row = scores.get(risk.id)
+            risk.bwvs_components = {
+                name: getattr(row, name) or 0.0 for name in BWVS_COMPONENT_FIELDS
+            } if row else None
+            risk.cve_data = {
+                "cve_id": risk.cve.cve_id,
+                "cvss_score": risk.cve.cvss_score,
+                "severity": risk.cve.severity,
+                "cisa_kev": bool(risk.cve.cisa_kev),
+            } if risk.cve else None
+            risk.asset_data = {
+                "name": risk.asset.name,
+                "hostname": risk.asset.hostname,
+                "ip_address": risk.asset.ip_address,
+                "criticality": getattr(risk.asset.criticality, "value", risk.asset.criticality),
+            } if risk.asset else None
+        return risks
 
     async def get_top_risks(self, limit: int = 10) -> List[Risk]:
         """

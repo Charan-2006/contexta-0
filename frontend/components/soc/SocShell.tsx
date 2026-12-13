@@ -1,9 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { MlHealth } from "@/lib/api";
-import { Badge, MiniBar, Pulse } from "./SocPrimitives";
-import { C, type NavItem, type NavTabId } from "./types";
+import type { MlHealth, User } from "@/lib/api";
+import { Badge, ErrorNote, MiniBar, Pulse } from "./SocPrimitives";
+import { C, type FeedStatus, type NavItem, type NavTabId } from "./types";
 
 interface SocShellProps {
   navItems: NavItem[];
@@ -11,12 +11,16 @@ interface SocShellProps {
   onSelectPage: (id: NavTabId) => void;
   activeThreats: number;
   critCount: number;
-  bwvsScore: number;
+  bwvsScore: number | null;
+  feed: FeedStatus;
+  mlHealthError: string | null;
   running: boolean;
   onToggleRunning: () => void;
   mlHealth: MlHealth | null;
   mlStatusColor: string;
+  currentUser: User | null;
   onLogout: () => void;
+  onRetryFeed: () => void;
   children: ReactNode;
 }
 
@@ -27,13 +31,28 @@ export default function SocShell({
   activeThreats,
   critCount,
   bwvsScore,
+  feed,
+  mlHealthError,
   running,
   onToggleRunning,
   mlHealth,
   mlStatusColor,
+  currentUser,
   onLogout,
+  onRetryFeed,
   children,
 }: SocShellProps) {
+  // Derived from what this dashboard can actually reach, not a fixed label.
+  const mlDown = Boolean(mlHealthError) || (mlHealth !== null && mlHealth.status !== "HEALTHY");
+  const [statusText, statusColor, statusDetail] = !feed.loaded
+    ? ["CONNECTING…", C.muted, "Waiting for the first response"]
+    : feed.failed.length > 0
+      ? [`${feed.failed.length} DATA FEED${feed.failed.length > 1 ? "S" : ""} DOWN`, C.red, `Unavailable: ${feed.failed.join(", ")}`]
+      : mlDown
+        ? ["ML SERVICE DEGRADED", C.warning, mlHealthError || `ML status: ${mlHealth?.status}`]
+        : ["ALL DATA FEEDS LIVE", C.green, "Every dashboard endpoint answered the last refresh"];
+  const bwvsColor = bwvsScore === null ? C.muted : bwvsScore >= 7 ? C.red : C.yellow;
+
   return (
     <div
       style={{
@@ -50,6 +69,7 @@ export default function SocShell({
         @keyframes ctxPing{0%{transform:scale(1);opacity:0.4}100%{transform:scale(2.8);opacity:0}}
         @keyframes ctxFade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
         @keyframes ctxDotBounce{0%,80%,100%{transform:scale(0.4);opacity:0.3}40%{transform:scale(1);opacity:1}}
+        @keyframes ctxPulse{0%,100%{opacity:0.5}50%{opacity:1}}
         @keyframes ctxScan{0%{top:-5%}100%{top:105%}}
         ::-webkit-scrollbar{width:3px;background:transparent}
         ::-webkit-scrollbar-thumb{background:rgba(99,102,241,0.45);border-radius:2px}
@@ -87,13 +107,13 @@ export default function SocShell({
               ⬡
             </div>
             <div>
-              <div style={{ color: "#fff", fontWeight: 700, fontSize: 15, letterSpacing: 2 }}>CONTEXA</div>
+              <div style={{ color: "#fff", fontWeight: 700, fontSize: 15, letterSpacing: 2 }}>CONTEXTA</div>
               <div style={{ color: C.muted, fontSize: 9, letterSpacing: 1 }}>ENTERPRISE SOC</div>
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 10 }}>
-            <Pulse color={C.green} />
-            <span style={{ color: C.green, fontSize: 10, letterSpacing: 1 }}>ALL SYSTEMS OPERATIONAL</span>
+          <div title={statusDetail} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 10 }}>
+            <Pulse color={statusColor} />
+            <span data-testid="system-status" style={{ color: statusColor, fontSize: 10, letterSpacing: 1 }}>{statusText}</span>
           </div>
         </div>
 
@@ -150,9 +170,9 @@ export default function SocShell({
           <div>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
               <span style={{ color: C.muted, fontSize: 10 }}>BWVS Risk</span>
-              <span style={{ color: bwvsScore >= 7 ? C.red : C.yellow, fontSize: 10 }}>{bwvsScore}/10</span>
+              <span style={{ color: bwvsColor, fontSize: 10 }}>{bwvsScore === null ? "no scores" : `${bwvsScore}/10`}</span>
             </div>
-            <MiniBar value={bwvsScore} max={10} color={bwvsScore >= 7 ? C.red : C.yellow} />
+            <MiniBar value={bwvsScore ?? 0} max={10} color={bwvsColor} />
           </div>
           <button
             onClick={onToggleRunning}
@@ -195,12 +215,12 @@ export default function SocShell({
             <div style={{ color: "#fff", fontSize: 14, fontWeight: 700, letterSpacing: 2 }}>
               {navItems.find((n) => n.id === page)?.label.toUpperCase()}
             </div>
-            <div style={{ color: C.muted, fontSize: 10 }}>{new Date().toLocaleString()} · Contexa v3.1.0</div>
+            <div style={{ color: C.muted, fontSize: 10 }}>{new Date().toLocaleString()} · CONTEXTA</div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {critCount > 0 && <Badge label={`${critCount} CRITICAL`} color={C.red} />}
-            <Badge label={`BWVS ${bwvsScore}`} color={bwvsScore >= 7 ? C.red : C.yellow} />
-            <Badge label={mlHealth ? `ML ${mlHealth.status}` : "ML CHECK"} color={mlStatusColor} />
+            {bwvsScore !== null && <Badge label={`BWVS ${bwvsScore}`} color={bwvsColor} />}
+            <Badge label={mlHealthError ? "ML UNREACHABLE" : mlHealth ? `ML ${mlHealth.status}` : "ML CHECK"} color={mlStatusColor} />
             <div
               style={{
                 display: "flex",
@@ -211,7 +231,15 @@ export default function SocShell({
                 borderLeft: `1px solid ${C.border}`,
               }}
             >
-              <span style={{ color: C.muted, fontSize: 10, fontFamily: "monospace" }}>Operator</span>
+              <span style={{ color: C.text, fontSize: 11, fontFamily: "monospace", fontWeight: 600 }}>
+                {currentUser ? currentUser.full_name || currentUser.username : "Not authenticated"}
+              </span>
+              {currentUser?.role && (
+                <Badge
+                  label={currentUser.role.toUpperCase()}
+                  color={currentUser.role.toLowerCase() === "admin" ? C.purple : C.cyan}
+                />
+              )}
               <button
                 onClick={onLogout}
                 style={{
@@ -232,6 +260,11 @@ export default function SocShell({
         </div>
 
         <div style={{ padding: 24, flex: 1, animation: "ctxFade 0.3s ease" }} key={page}>
+          {feed.error && (
+            <div style={{ marginBottom: 16 }}>
+              <ErrorNote message={`${feed.error} Showing the last data received for: ${feed.failed.join(", ")}.`} onRetry={onRetryFeed} />
+            </div>
+          )}
           {children}
         </div>
       </div>

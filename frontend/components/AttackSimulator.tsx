@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Play, Pause, RotateCcw, Target, Zap, Loader2, AlertCircle } from "lucide-react";
-import { twinApi, type TwinStats, type SimulationResult } from "@/lib/api";
-import SimulationPanel from "./dashboard/SimulationPanel";
+import { Play, RotateCcw, Target, Zap, Loader2, AlertCircle } from "lucide-react";
+import { twinApi, type SimulationResult } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import SimulationPanel, { ATTACK_SCENARIOS, type SimulationNode } from "./dashboard/SimulationPanel";
 
 const C = {
   surface: "#0B1224",
@@ -23,15 +24,15 @@ const C = {
 };
 
 const Badge = ({ label, color }: { label: string; color: string }) => (
-  <span style={{ 
-    background: color + "15", 
-    border: `1px solid ${color}40`, 
-    color, 
-    padding: "2px 6px", 
-    borderRadius: 4, 
-    fontSize: 9, 
-    fontWeight: 700, 
-    letterSpacing: 0.5, 
+  <span style={{
+    background: color + "15",
+    border: `1px solid ${color}40`,
+    color,
+    padding: "2px 6px",
+    borderRadius: 4,
+    fontSize: 9,
+    fontWeight: 700,
+    letterSpacing: 0.5,
     whiteSpace: "nowrap",
     fontFamily: "'JetBrains Mono', monospace"
   }}>
@@ -40,7 +41,8 @@ const Badge = ({ label, color }: { label: string; color: string }) => (
 );
 
 export default function AttackSimulator() {
-  const [twinStats, setTwinStats] = useState<TwinStats | null>(null);
+  const [nodes, setNodes] = useState<SimulationNode[]>([]);
+  const [edgeCount, setEdgeCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [simulating, setSimulating] = useState(false);
   const [simulationResult, setSimulationResult] = useState<SimulationResult | null>(null);
@@ -51,11 +53,12 @@ export default function AttackSimulator() {
     const fetchStats = async () => {
       try {
         setLoading(true);
-        const stats = await twinApi.getStats();
-        setTwinStats(stats);
+        const topology = await twinApi.exportTopology();
+        setNodes(topology.nodes || []);
+        setEdgeCount(topology.edges?.length || 0);
         setError(null);
       } catch (err) {
-        console.warn("Digital twin API unavailable:", err);
+        setError(errorText(err, "Topology could not be loaded"));
       } finally {
         setLoading(false);
       }
@@ -63,20 +66,23 @@ export default function AttackSimulator() {
     fetchStats();
   }, []);
 
+  // External attacks start at the network edge: a gateway or firewall in the DMZ, then any DMZ node.
+  const edge = nodes.filter((n) => n.zone === "external" || n.zone === "dmz");
+  const entry = edge.find((n) => n.type === "network_device" || n.type === "firewall") || edge[0] || nodes[0];
+  const nameOf = (id: string) => nodes.find((n) => n.id === id)?.name || id;
+
   const runSimulation = async () => {
+    if (!entry) return;
     try {
       setSimulating(true);
       setError(null);
       const result = await twinApi.simulate({
         attack_type: attackType,
-        entry_point: "external_firewall",
+        entry_point: entry.id,
       });
       setSimulationResult(result);
     } catch (err: unknown) {
-      console.error("Simulation failed:", err);
-      let errorMessage = "Simulation failed. Please ensure the backend is running.";
-      if (err instanceof Error) errorMessage = err.message;
-      setError(errorMessage);
+      setError(errorText(err, "Simulation failed"));
     } finally {
       setSimulating(false);
     }
@@ -88,16 +94,16 @@ export default function AttackSimulator() {
   };
 
   const mitrePhases = [
-    { id: 1, name: "Initial Access", techniques: 12, active: true },
-    { id: 2, name: "Execution", techniques: 8, active: true },
-    { id: 3, name: "Persistence", techniques: 15, active: false },
-    { id: 4, name: "Privilege Escalation", techniques: 11, active: false },
-    { id: 5, name: "Defense Evasion", techniques: 18, active: false },
-    { id: 6, name: "Credential Access", techniques: 9, active: false },
-    { id: 7, name: "Discovery", techniques: 14, active: false },
-    { id: 8, name: "Lateral Movement", techniques: 7, active: false },
-    { id: 9, name: "Collection", techniques: 10, active: false },
-    { id: 10, name: "Exfiltration", techniques: 6, active: false },
+    { id: "TA0001", name: "Initial Access" },
+    { id: "TA0002", name: "Execution" },
+    { id: "TA0003", name: "Persistence" },
+    { id: "TA0004", name: "Privilege Escalation" },
+    { id: "TA0005", name: "Defense Evasion" },
+    { id: "TA0006", name: "Credential Access" },
+    { id: "TA0007", name: "Discovery" },
+    { id: "TA0008", name: "Lateral Movement" },
+    { id: "TA0009", name: "Collection" },
+    { id: "TA0010", name: "Exfiltration" },
   ];
 
   return (
@@ -107,45 +113,42 @@ export default function AttackSimulator() {
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <h1 style={{ color: C.text, fontSize: 16, fontWeight: 700, margin: 0, letterSpacing: 1 }}>ATTACK PATH SIMULATOR</h1>
           {loading && <Loader2 className="w-4 h-4" style={{ color: C.muted, animation: "spin 1s linear infinite" }} />}
-          {twinStats && <span style={{ color: C.muted, fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}>({twinStats.total_nodes} nodes, {twinStats.total_edges} edges)</span>}
+          {nodes.length > 0 && <span style={{ color: C.muted, fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}>({nodes.length} nodes, {edgeCount} edges)</span>}
         </div>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <select
             value={attackType}
             onChange={(e) => setAttackType(e.target.value)}
-            style={{ 
-              background: C.surface, 
-              color: C.text, 
-              border: `1px solid ${C.border}`, 
-              borderRadius: 4, 
-              padding: "6px 12px", 
-              fontSize: 11, 
-              outline: "none", 
+            style={{
+              background: C.surface,
+              color: C.text,
+              border: `1px solid ${C.border}`,
+              borderRadius: 4,
+              padding: "6px 12px",
+              fontSize: 11,
+              outline: "none",
               fontFamily: "'JetBrains Mono', monospace",
               textTransform: "uppercase"
             }}
           >
-            <option value="ransomware">Ransomware</option>
-            <option value="apt">APT Campaign</option>
-            <option value="insider">Insider Threat</option>
-            <option value="ddos">DDoS</option>
+            {ATTACK_SCENARIOS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
           <button
             onClick={runSimulation}
-            disabled={simulating}
-            style={{ 
-              background: C.accent+"22", 
-              color: C.accent, 
-              border: `1px solid ${C.accent}55`, 
-              padding: "6px 16px", 
-              borderRadius: 4, 
-              display: "flex", 
-              alignItems: "center", 
-              gap: 8, 
-              cursor: simulating ? "not-allowed" : "pointer", 
-              fontSize: 11, 
-              fontWeight: 600, 
-              letterSpacing: 1 
+            disabled={simulating || !entry}
+            style={{
+              background: C.accent+"22",
+              color: C.accent,
+              border: `1px solid ${C.accent}55`,
+              padding: "6px 16px",
+              borderRadius: 4,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              cursor: simulating ? "not-allowed" : "pointer",
+              fontSize: 11,
+              fontWeight: 600,
+              letterSpacing: 1
             }}
           >
             {simulating ? <Loader2 className="w-3.5 h-3.5" style={{ animation: "spin 1s linear infinite" }} /> : <Play className="w-3.5 h-3.5" />}
@@ -153,19 +156,19 @@ export default function AttackSimulator() {
           </button>
           <button
             onClick={resetSimulation}
-            style={{ 
-              background: C.surface, 
-              color: C.muted, 
-              border: `1px solid ${C.border}`, 
-              padding: "6px 16px", 
-              borderRadius: 4, 
-              display: "flex", 
-              alignItems: "center", 
-              gap: 8, 
-              cursor: "pointer", 
-              fontSize: 11, 
-              fontWeight: 600, 
-              letterSpacing: 1 
+            style={{
+              background: C.surface,
+              color: C.muted,
+              border: `1px solid ${C.border}`,
+              padding: "6px 16px",
+              borderRadius: 4,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              cursor: "pointer",
+              fontSize: 11,
+              fontWeight: 600,
+              letterSpacing: 1
             }}
           >
             <RotateCcw className="w-3.5 h-3.5" /> RESET
@@ -193,10 +196,10 @@ export default function AttackSimulator() {
               <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 11, color: C.muted }}>
                   <Badge label={simulationResult.attack_type?.toUpperCase() || "UNKNOWN"} color={C.red} />
-                  <span>Entry: <b style={{ color: C.text }}>{simulationResult.entry_point}</b></span>
-                  {simulationResult.target && <span>→ Target: <b style={{ color: C.text }}>{simulationResult.target}</b></span>}
+                  <span>Entry: <b style={{ color: C.text }}>{nameOf(simulationResult.entry_point)}</b></span>
+                  {simulationResult.target && <span>→ Target: <b style={{ color: C.text }}>{nameOf(simulationResult.target)}</b></span>}
                 </div>
-                
+
                 <div>
                   <div style={{ color: C.text, fontSize: 12, fontWeight: 600, marginBottom: 8, letterSpacing: 0.5 }}>
                     ATTACK PATHS FOUND ({simulationResult.paths_found.length})
@@ -205,22 +208,22 @@ export default function AttackSimulator() {
                     <div key={idx} style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 12px", marginBottom: 8 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
                         <span style={{ color: C.muted, fontSize: 10, letterSpacing: 1 }}>PATH {idx + 1}</span>
-                        <Badge 
-                          label={`RISK: ${pathInfo.risk_score?.toFixed(1) || 'N/A'}`} 
-                          color={pathInfo.risk_score >= 8 ? C.red : pathInfo.risk_score >= 5 ? C.orange : C.green} 
+                        <Badge
+                          label={`RISK: ${pathInfo.risk_score?.toFixed(1) || 'N/A'}`}
+                          color={pathInfo.risk_score >= 8 ? C.red : pathInfo.risk_score >= 5 ? C.orange : C.green}
                         />
                       </div>
                       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}>
                         {pathInfo.path?.map((node, nodeIdx) => (
                           <div key={nodeIdx} style={{ display: "flex", alignItems: "center" }}>
-                            <span style={{ 
-                              padding: "2px 6px", 
-                              borderRadius: 4, 
+                            <span style={{
+                              padding: "2px 6px",
+                              borderRadius: 4,
                               background: nodeIdx === 0 ? C.red+"22" : nodeIdx === pathInfo.path.length - 1 ? C.purple+"22" : C.dim+"22",
                               color: nodeIdx === 0 ? C.red : nodeIdx === pathInfo.path.length - 1 ? C.purple : C.text,
                               border: `1px solid ${nodeIdx === 0 ? C.red : nodeIdx === pathInfo.path.length - 1 ? C.purple : C.dim}44`
                             }}>
-                              {node}
+                              {nameOf(node)}
                             </span>
                             {nodeIdx < pathInfo.path.length - 1 && <span style={{ color: C.dim, margin: "0 4px" }}>→</span>}
                           </div>
@@ -239,7 +242,7 @@ export default function AttackSimulator() {
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       {simulationResult.blast_radius.slice(0, 15).map((asset, idx) => (
                         <span key={idx} style={{ padding: "2px 6px", background: C.orange+"15", border: `1px solid ${C.orange}33`, color: C.orange, borderRadius: 4, fontSize: 10, fontFamily: "'JetBrains Mono', monospace" }}>
-                          {asset}
+                          {nameOf(asset)}
                         </span>
                       ))}
                       {simulationResult.blast_radius.length > 15 && (
@@ -250,6 +253,10 @@ export default function AttackSimulator() {
                     </div>
                   </div>
                 )}
+              </div>
+            ) : simulationResult ? (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", color: C.muted, fontSize: 12 }}>
+                No path to a critical asset was found from {nameOf(simulationResult.entry_point)}.
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", color: C.dim }}>
@@ -269,7 +276,7 @@ export default function AttackSimulator() {
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
                   <span style={{ color: C.muted, fontSize: 11 }}>Risk Assessment</span>
-                  <span style={{ color: C.red, fontSize: 13, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{simulationResult.risk_assessment || "CRITICAL"}</span>
+                  <span style={{ color: C.red, fontSize: 13, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{simulationResult.risk_assessment || "N/A"}</span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
                   <span style={{ color: C.muted, fontSize: 11 }}>Attack Paths</span>
@@ -291,51 +298,28 @@ export default function AttackSimulator() {
                 )}
               </div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 4 }}>
-                    <span style={{ color: C.muted }}>Business Impact</span>
-                    <span style={{ color: C.red, fontWeight: 700 }}>HIGH</span>
-                  </div>
-                  <div style={{ width: "100%", background: C.surface, borderRadius: 4, height: 6, overflow: "hidden" }}>
-                    <div style={{ background: C.red, height: "100%", width: "85%" }} />
-                  </div>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
-                  <span style={{ color: C.muted }}>Financial Loss</span>
-                  <span style={{ color: C.text, fontWeight: 700 }}>$2.4M</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
-                  <span style={{ color: C.muted }}>Assets at Risk</span>
-                  <span style={{ color: C.text, fontWeight: 700 }}>{twinStats?.total_nodes || 47}</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, borderBottom: `1px solid ${C.border2}`, paddingBottom: 6 }}>
-                  <span style={{ color: C.muted }}>Recovery Time</span>
-                  <span style={{ color: C.text, fontWeight: 700 }}>72h</span>
-                </div>
-              </div>
+              <div style={{ color: C.muted, fontSize: 11 }}>Run a simulation to see paths, blast radius and recommendations.</div>
             )}
           </div>
-          <SimulationPanel />
+          <SimulationPanel nodes={nodes} />
         </div>
       </div>
 
       {/* MITRE Bottom */}
       <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
         <div style={{ color: C.orange, fontSize: 12, fontWeight: 700, letterSpacing: 1, marginBottom: 12, display: "flex", alignItems: "center", gap: 8 }}>
-            <Zap className="w-4 h-4" /> MITRE ATT&CK TACTICS
+            <Zap className="w-4 h-4" /> MITRE ATT&CK TACTICS <span style={{ color: C.dim, fontSize: 10, fontWeight: 400, letterSpacing: 0 }}>Reference list, not mapped to this simulation</span>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 12 }}>
           {mitrePhases.map((phase) => (
-            <div key={phase.id} style={{ 
-              background: phase.active ? C.accent+"11" : C.surface, 
-              border: `1px solid ${phase.active ? C.accent+"55" : C.border2}`, 
-              borderRadius: 6, 
-              padding: "10px",
-              boxShadow: phase.active ? `0 0 10px ${C.accent}22` : "none"
+            <div key={phase.id} style={{
+              background: C.surface,
+              border: `1px solid ${C.border2}`,
+              borderRadius: 6,
+              padding: "10px"
             }}>
-              <div style={{ color: phase.active ? C.accent : C.text, fontSize: 11, fontWeight: 600, marginBottom: 4 }}>{phase.name}</div>
-              <div style={{ color: C.dim, fontSize: 10 }}>{phase.techniques} TTPs</div>
+              <div style={{ color: C.text, fontSize: 11, fontWeight: 600, marginBottom: 4 }}>{phase.name}</div>
+              <div style={{ color: C.dim, fontSize: 10 }}>{phase.id}</div>
             </div>
           ))}
         </div>

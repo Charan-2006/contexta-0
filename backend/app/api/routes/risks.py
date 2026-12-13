@@ -38,7 +38,7 @@ async def get_top_10_risks_public(
     """
     risk_service = RiskService(db)
     
-    top_risks = await risk_service.get_top_risks(limit=10)
+    top_risks = await risk_service.attach_details(await risk_service.get_top_risks(limit=10))
     
     logger.info(
         "Top 10 risks retrieved (public)",
@@ -70,7 +70,7 @@ async def get_top_10_risks(
     """
     risk_service = RiskService(db)
     
-    top_risks = await risk_service.get_top_risks(limit=10)
+    top_risks = await risk_service.attach_details(await risk_service.get_top_risks(limit=10))
     
     logger.info(
         "Top 10 risks retrieved",
@@ -137,7 +137,7 @@ async def list_risks(
         min_bwvs=min_bwvs
     )
     
-    return risks
+    return await risk_service.attach_details(risks)
 
 
 @router.get("/{risk_id}", response_model=RiskResponse)
@@ -159,7 +159,7 @@ async def get_risk(
             detail="Risk not found"
         )
     
-    return risk
+    return (await risk_service.attach_details([risk]))[0]
 
 
 @router.post("/{risk_id}/recalculate", response_model=RiskResponse)
@@ -188,7 +188,7 @@ async def recalculate_risk(
         new_bwvs=risk.bwvs_score
     )
     
-    return risk
+    return (await risk_service.attach_details([risk]))[0]
 
 
 @router.put("/{risk_id}/status")

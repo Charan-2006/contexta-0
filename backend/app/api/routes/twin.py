@@ -13,6 +13,7 @@ import structlog
 from app.database import get_db
 from app.twin.engine import DigitalTwinEngine, get_twin_engine
 from app.auth.jwt import get_current_active_user, get_current_user_optional, TokenData
+from app.config import get_settings
 from app.services.topology_service import TopologyService
 
 
@@ -50,9 +51,22 @@ logger = structlog.get_logger()
 router = APIRouter()
 
 
+async def get_twin_reader(
+    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+) -> Optional[TokenData]:
+    """Anonymous reads are a local-demo convenience; in production the network map needs a login."""
+    if current_user is None and get_settings().app_env.lower() == "production":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return current_user
+
+
 @router.get("/stats")
 async def get_twin_stats(
-    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    current_user: Optional[TokenData] = Depends(get_twin_reader),
     twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
@@ -63,7 +77,7 @@ async def get_twin_stats(
 
 @router.get("/export")
 async def export_twin(
-    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    current_user: Optional[TokenData] = Depends(get_twin_reader),
     twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
@@ -201,7 +215,7 @@ async def find_attack_paths_bfs(
     start_id: str,
     target_id: str,
     max_depth: int = Query(10, ge=1, le=20),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    current_user: Optional[TokenData] = Depends(get_twin_reader),
     twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
@@ -237,7 +251,7 @@ async def find_attack_paths_dfs(
     start_id: str,
     target_id: str,
     max_depth: int = Query(10, ge=1, le=20),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    current_user: Optional[TokenData] = Depends(get_twin_reader),
     twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
@@ -301,7 +315,7 @@ async def simulate_lateral_movement(
 async def calculate_blast_radius(
     asset_id: str,
     max_hops: int = Query(3, ge=1, le=10),
-    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    current_user: Optional[TokenData] = Depends(get_twin_reader),
     twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
@@ -320,7 +334,7 @@ async def calculate_blast_radius(
 
 @router.get("/critical-paths")
 async def find_critical_paths(
-    current_user: Optional[TokenData] = Depends(get_current_user_optional),
+    current_user: Optional[TokenData] = Depends(get_twin_reader),
     twin: DigitalTwinEngine = Depends(get_hydrated_twin),
 ):
     """
@@ -493,7 +507,8 @@ async def run_attack_simulation(
     
     for t in targets_to_check:
         if t and t != entry_point and t in twin.graph:
-            found_paths = twin.find_attack_paths_bfs(entry_point, t, max_depth=config["max_hops"])
+            # max_depth counts nodes; N hops visit N + 1 nodes (same reach as the blast radius)
+            found_paths = twin.find_attack_paths_bfs(entry_point, t, max_depth=config["max_hops"] + 1)
             # Limit paths per target based on attack type
             path_limit = 2 if attack_type == "insider" else 3
             for path in found_paths[:path_limit]:
@@ -514,7 +529,7 @@ async def run_attack_simulation(
                 paths_found.append({
                     "path": path,
                     "risk_score": risk_score,
-                    "description": f"Attack path via {len(path)} hops - {config['primary_method']}",
+                    "description": f"Attack path via {len(path) - 1} hops - {config['primary_method']}",
                     "mitigations": get_attack_mitigations(attack_type, path)
                 })
     

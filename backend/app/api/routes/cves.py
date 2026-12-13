@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.config import get_settings
 from app.database import get_db
 from app.schemas.cve import CVEResponse
 from app.services.cve_service import CVEService
@@ -73,7 +74,15 @@ async def trigger_collection_public(
 ):
     """
     Trigger CVE collection from NVD + CISA KEV (no auth, for demo).
+
+    Disabled in production, where an anonymous caller must not be able to start
+    external fetches and database writes: use /collect/kev and /collect/nvd.
     """
+    if get_settings().app_env.lower() == "production":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Anonymous CVE collection is disabled in production",
+        )
     collector = CVECollector()
     all_cves = await collector.collect_all(days_back=days_back)
     await collector.close()

@@ -9,7 +9,7 @@ const TOKEN_KEY =
 const REFRESH_TOKEN_KEY =
   process.env.NEXT_PUBLIC_REFRESH_TOKEN_KEY || "contexta_refresh_token";
 const BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+  process.env.NEXT_PUBLIC_API_URL || "/api";
 
 export class ApiError extends Error {
   status: number;
@@ -72,9 +72,14 @@ export class ApiClient {
     const url = this.buildUrl(endpoint);
     const headers = new Headers(options.headers || {});
 
-    // Attach Authorization header if token exists and not already provided
+    const isAuthEndpoint =
+      endpoint.includes("/auth/login") ||
+      endpoint.includes("/auth/refresh") ||
+      endpoint.includes("/auth/register");
+
+    // Attach Authorization header if token exists and not already provided (skip on login/register/refresh)
     const token = this.getAccessToken();
-    if (token && !headers.has("Authorization")) {
+    if (token && !isAuthEndpoint && !headers.has("Authorization")) {
       headers.set("Authorization", `Bearer ${token}`);
     }
 
@@ -104,16 +109,18 @@ export class ApiClient {
     }
 
     // Handle 401 Unauthorized by attempting a token refresh once
-    const isAuthEndpoint =
-      endpoint.includes("/auth/login") ||
-      endpoint.includes("/auth/refresh") ||
-      endpoint.includes("/auth/register");
-
     if (response.status === 401 && !isAuthEndpoint) {
       const refreshedToken = await this.tryRefreshToken();
       if (refreshedToken) {
         headers.set("Authorization", `Bearer ${refreshedToken}`);
-        response = await fetch(url, { ...config, headers });
+        try {
+          response = await fetch(url, { ...config, headers });
+        } catch (err) {
+          throw new ApiError(
+            0,
+            `Network request failed: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
       }
     }
 
@@ -238,7 +245,9 @@ export class ApiClient {
         });
 
         if (!res.ok) {
-          this.clearTokens();
+          // Only a definite "this token is no good" ends the session. A 429 or an
+          // outage must not sign the operator out.
+          if ([400, 401, 403, 422].includes(res.status)) this.clearTokens();
           return null;
         }
 
@@ -252,8 +261,7 @@ export class ApiClient {
         this.clearTokens();
         return null;
       } catch {
-        this.clearTokens();
-        return null;
+        return null; // network failure: keep the tokens and let the caller retry
       } finally {
         this.isRefreshing = false;
         this.refreshPromise = null;

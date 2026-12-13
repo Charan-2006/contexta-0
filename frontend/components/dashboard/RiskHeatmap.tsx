@@ -1,12 +1,15 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { risksApi } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { EmptyState, ErrorNote, SkeletonRows } from "@/components/soc/SocPrimitives";
 
 interface RiskAsset {
+  id: string;
   name: string;
+  asset: string | null;
   bwvs_score: number;
-  asset_type?: string;
 }
 
 const C = {
@@ -25,26 +28,6 @@ const C = {
   red:     "#EF4444", // More vibrant red
 } as const;
 
-const buildApiUrl = (path: string) => {
-  const baseRaw = (
-    process.env.NEXT_PUBLIC_API_BASE_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    "http://localhost:8000"
-  ).trim();
-
-  if (!baseRaw) return path;
-
-  const base = baseRaw.replace(/\/+$/, "");
-  let p = path.startsWith("/") ? path : `/${path}`;
-
-  // Avoid double "/api" when base already includes it.
-  if (base.toLowerCase().endsWith("/api") && p.toLowerCase().startsWith("/api/")) {
-    p = p.slice("/api".length);
-  }
-
-  return `${base}${p}`;
-};
-
 const scoreColor = (score: number) => {
   if (score >= 80) return C.red;
   if (score >= 60) return C.orange;
@@ -52,62 +35,35 @@ const scoreColor = (score: number) => {
   return C.green;
 };
 
-const DEMO_ASSETS: RiskAsset[] = [
-  { name: "Domain Controller", bwvs_score: 92 },
-  { name: "Web Server (DMZ)", bwvs_score: 84 },
-  { name: "Payment Gateway", bwvs_score: 78 },
-  { name: "App Server #1", bwvs_score: 71 },
-  { name: "CI/CD Pipeline", bwvs_score: 65 },
-  { name: "HR Database", bwvs_score: 58 },
-  { name: "Email Server", bwvs_score: 52 },
-  { name: "File Server", bwvs_score: 45 },
-  { name: "Backup NAS", bwvs_score: 38 },
-  { name: "Dev Workstation", bwvs_score: 32 },
-  { name: "VPN Gateway", bwvs_score: 27 },
-  { name: "Monitoring Stack", bwvs_score: 15 },
-];
-
 export default function RiskHeatmap() {
   const [assets, setAssets] = useState<RiskAsset[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const fetchHeatmap = async () => {
-      setLoading(true);
-      try {
-        const data = await risksApi.getTop10();
-        const list = Array.isArray(data) ? data : ((data as any)?.risks || (data as any)?.top_risks || []);
-        const fetched: RiskAsset[] = list.map((r: any) => ({
-          name: r.title || r.asset_name || r.name || "Enterprise Asset",
-          bwvs_score: Math.round(r.bwvs_score || 50),
-        }));
-        setAssets(fetched.length > 0 ? fetched : DEMO_ASSETS);
-      } catch {
-        // Fallback to public endpoint if unauthenticated
-        try {
-          const res = await fetch(buildApiUrl("/api/risks/top10/public"));
-          if (res.ok) {
-            const data = await res.json();
-            const list = Array.isArray(data) ? data : (data.risks || []);
-            const fetched = list.map((r: any) => ({
-              name: r.title || r.name || "Enterprise Asset",
-              bwvs_score: Math.round(r.bwvs_score || 50),
-            }));
-            if (fetched.length > 0) {
-              setAssets(fetched);
-              return;
-            }
-          }
-        } catch {
-          // ignore
-        }
-        setAssets(DEMO_ASSETS);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchHeatmap();
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchHeatmap = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { risks } = await risksApi.getTop10();
+      setAssets(
+        risks.map((r) => ({
+          id: r.id,
+          name: r.title,
+          asset: r.asset_data?.name ? String(r.asset_data.name) : null,
+          bwvs_score: Math.round(r.bwvs_score),
+        }))
+      );
+      setError(null);
+    } catch (err) {
+      setError(errorText(err, "Risk scores could not be loaded"));
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchHeatmap();
+  }, [fetchHeatmap]);
 
   const sorted = [...assets].sort((a, b) => b.bwvs_score - a.bwvs_score);
   const mono = "'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace";
@@ -133,10 +89,10 @@ export default function RiskHeatmap() {
         <div>
           <div style={{ color: C.text, fontSize: 13, fontWeight: 800, letterSpacing: 2, display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ width: 12, height: 3, background: C.accent, display: "inline-block" }} />
-            BWVS RISK INFRASTRUCTURE HEATMAP
+            TOP 10 RISKS BY BWVS
           </div>
           <div style={{ color: C.dim, fontSize: 10, marginTop: 4, letterSpacing: 0.5, fontWeight: 500 }}>
-            Live asset vulnerability and business impact analysis
+            Highest calculated Business-Weighted Vulnerability Scores, 0-100
           </div>
         </div>
 
@@ -156,9 +112,11 @@ export default function RiskHeatmap() {
       </div>
 
       {loading ? (
-        <div style={{ color: C.muted, fontSize: 11, textAlign: "center", padding: "40px", fontFamily: mono }}>
-          SEQUENCING RISK DATA...
-        </div>
+        <SkeletonRows rows={2} height={90} />
+      ) : error ? (
+        <ErrorNote message={error} onRetry={fetchHeatmap} />
+      ) : sorted.length === 0 ? (
+        <EmptyState title="No risks calculated yet" hint="Risks appear when a tracked CVE matches an asset's software." />
       ) : (
         <div
           style={{
@@ -173,7 +131,7 @@ export default function RiskHeatmap() {
             const color = scoreColor(asset.bwvs_score);
             return (
               <div
-                key={asset.name}
+                key={asset.id}
                 style={{
                   background: "rgba(255,255,255,0.02)",
                   border: `1px solid ${C.border}`,
@@ -181,7 +139,6 @@ export default function RiskHeatmap() {
                   padding: "16px 12px",
                   textAlign: "left",
                   transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-                  cursor: "pointer",
                   display: "flex",
                   flexDirection: "column",
                   justifyContent: "space-between",
@@ -236,8 +193,9 @@ export default function RiskHeatmap() {
                     letterSpacing: 0.3,
                     wordBreak: "break-word"
                   }}>
-                    {asset.name.toUpperCase()}
+                    {asset.name}
                   </div>
+                  {asset.asset && <div style={{ color: C.muted, fontSize: 9, marginTop: 3 }}>{asset.asset}</div>}
                 </div>
 
                 <div style={{ marginTop: 8 }}>

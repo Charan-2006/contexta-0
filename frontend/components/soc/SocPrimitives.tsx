@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { C, clamp, type AgentHealthItem } from "./types";
+import type { CSSProperties, ReactNode } from "react";
+import { C, clamp } from "./types";
 
 interface CardProps {
   children: ReactNode;
@@ -139,8 +139,9 @@ export function StatBox({
   );
 }
 
-export function HealthRing({ value, color }: { value: number; color: string }) {
-  const pct = clamp(value, 0, 100) / 100;
+/** `value` is 0-100; null renders an empty ring labelled N/A. */
+export function HealthRing({ value, color }: { value: number | null; color: string }) {
+  const pct = clamp(value ?? 0, 0, 100) / 100;
   const cx = 42;
   const cy = 42;
   const r = 30;
@@ -172,109 +173,53 @@ export function HealthRing({ value, color }: { value: number; color: string }) {
         fontWeight="700"
         fontFamily="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace"
       >
-        {`${Math.round(value)}%`}
+        {value === null ? "N/A" : `${Math.round(value)}%`}
       </text>
     </svg>
   );
 }
 
-export function ThroughputSpark({ value }: { value: number }) {
-  const [phase, setPhase] = useState(0);
+const BLOCK = { background: "rgba(127,147,184,0.18)", borderRadius: 4, animation: "ctxPulse 1.4s ease-in-out infinite" };
 
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setPhase((p) => p + 1);
-    }, 220);
-    return () => clearInterval(timer);
-  }, []);
-
-  const bars = Array.from({ length: 28 }, (_, i) => {
-    const base = 18 + (Math.sin((i + phase * 0.7) * 0.55) + 1) * 11;
-    const ripple = (Math.cos(i * 0.85 - phase * 0.45) + 1) * 3;
-    const scaled = base + ripple + Math.min(value, 80) * 0.16;
-    return clamp(Math.round(scaled), 8, 40);
-  });
-
+/** Placeholder rows shown while the first response is pending. */
+export function SkeletonRows({ rows = 5, height = 22 }: { rows?: number; height?: number }) {
   return (
-    <div style={{ display: "flex", alignItems: "end", gap: 2, height: 44, overflow: "hidden" }}>
-      {bars.map((h, i) => (
-        <div
-          key={i}
-          style={{
-            width: 4,
-            height: h,
-            borderRadius: 2,
-            background: `linear-gradient(180deg, ${C.purple}, ${C.accent})`,
-            boxShadow: `0 0 6px ${C.purple}55`,
-            opacity: i > bars.length - 5 ? 1 : 0.82,
-          }}
-        />
+    <div role="status" aria-label="Loading" style={{ display: "flex", flexDirection: "column", gap: 8, padding: "8px 0" }}>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} style={{ ...BLOCK, height, width: `${100 - (i % 3) * 8}%` }} />
       ))}
     </div>
   );
 }
 
-export function AgentHealthPlate({ agent }: { agent: AgentHealthItem }) {
-  const statusColor =
-    agent.health === "OPTIMAL" ? C.green : agent.health === "HEALTHY" ? C.warning : C.red;
+export function EmptyState({ title, hint }: { title: string; hint?: string }) {
+  return (
+    <div style={{ padding: "24px 12px", textAlign: "center" }}>
+      <div style={{ color: C.muted, fontSize: 12, fontWeight: 600 }}>{title}</div>
+      {hint && <div style={{ color: C.dim, fontSize: 11, marginTop: 4 }}>{hint}</div>}
+    </div>
+  );
+}
+
+export function ErrorNote({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div
+      role="alert"
       style={{
-        background: `linear-gradient(135deg, ${C.surface}, ${C.card})`,
-        border: `1px solid ${agent.color}44`,
-        borderRadius: 10,
-        padding: "10px 12px",
-        boxShadow: `0 0 16px ${agent.color}1f`,
-        position: "relative",
-        overflow: "hidden",
+        background: `${C.red}1A`, border: `1px solid ${C.red}55`, color: C.red, borderRadius: 6,
+        padding: "8px 12px", fontSize: 11, display: "flex", justifyContent: "space-between", gap: 12,
       }}
     >
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          background: `linear-gradient(120deg, transparent 0%, ${agent.color}0d 50%, transparent 100%)`,
-          pointerEvents: "none",
-        }}
-      />
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 8,
-          position: "relative",
-        }}
-      >
-        <div style={{ color: agent.color, fontSize: 12, fontWeight: 600 }}>{agent.name}</div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <Badge label={agent.health} color={statusColor} />
-          <span
-            style={{
-              color: C.muted,
-              fontSize: 10,
-              fontFamily: "'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace",
-            }}
-          >
-            {agent.score}%
-          </span>
-        </div>
-      </div>
-      <div style={{ marginBottom: 7, position: "relative" }}>
-        <MiniBar value={agent.score} max={100} color={agent.color} height={5} />
-      </div>
-      <div
-        style={{
-          color: C.dim,
-          fontSize: 10,
-          whiteSpace: "nowrap",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          position: "relative",
-        }}
-      >
-        {agent.lastMsg}
-      </div>
+      <span>{message}</span>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          style={{ background: "none", border: "none", color: C.red, cursor: "pointer", fontSize: 11, textDecoration: "underline" }}
+        >
+          Retry
+        </button>
+      )}
     </div>
   );
 }

@@ -5,7 +5,7 @@ Endpoints for the persistent, DB-backed audit ledger (``ledger_blocks``).
 All reads and writes go through ``LedgerService`` on the request's DB session.
 """
 
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -92,19 +92,21 @@ async def get_blocks(
     limit: int = Query(50, ge=1, le=100),
     event_type: Optional[str] = None,
     actor: Optional[str] = None,
+    order: Literal["asc", "desc"] = Query("asc", description="asc = oldest first, desc = newest first"),
     current_user: TokenData = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Get blocks (oldest first) with filtering and pagination.
+    Get blocks (oldest first by default) with filtering and pagination.
 
     - **skip**: Number of blocks to skip
     - **limit**: Maximum blocks to return
     - **event_type**: Filter by event type
     - **actor**: Filter by actor
+    - **order**: ``asc`` (default) or ``desc`` for newest first
     """
     blocks, total = await LedgerService(db).list_blocks_offset(
-        skip=skip, limit=limit, action_type=event_type, actor=actor, ascending=True
+        skip=skip, limit=limit, action_type=event_type, actor=actor, ascending=order == "asc"
     )
     return {
         "blocks": [block_to_dict(b) for b in blocks],

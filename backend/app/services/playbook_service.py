@@ -7,7 +7,7 @@ This module provides playbook management and execution capabilities.
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime
-from sqlalchemy import select, func, update
+from sqlalchemy import select, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -511,15 +511,23 @@ class PlaybookService:
                     return value
             return None
 
+        def known_asset(value):
+            """Inventory asset matching an explicit target, on the incident or not."""
+            wanted = str(value).strip().lower()
+            for a in list(context.get("assets") or []) + list(context.get("target_assets") or []):
+                if wanted in {str(a.get(k) or "").lower() for k in ("id", "hostname", "ip_address")}:
+                    return a
+            return None
+
         iocs = context.get("iocs") or {}
         if action == "block_ip":
-            return first("ip", "target_ip", "ips", "target") or next(iter(iocs.get("ips") or []), None), None
+            ip = first("ip", "target_ip", "ips", "target") or next(iter(iocs.get("ips") or []), None)
+            return ip, known_asset(ip) if ip else None
         if action == "isolate_host":
             explicit = first("host", "hostname", "asset_id", "target")
             assets = context.get("assets") or []
             if explicit is not None:
-                asset = next((a for a in assets if str(explicit) in (a["id"], a.get("hostname"), a.get("ip_address"))), None)
-                return explicit, asset
+                return explicit, known_asset(explicit)
             asset = assets[0] if assets else None
             return (asset.get("hostname") or asset.get("ip_address") or asset["id"]) if asset else None, asset
         if action in ("disable_user", "revoke_sessions"):
@@ -542,9 +550,15 @@ class PlaybookService:
         return {"required_role": "analyst", "reason": "Standard destructive action"}
 
     async def _load_context(self, execution: PlaybookExecution) -> Dict[str, Any]:
-        """Incident IOCs/severity and affected assets (with Tier-0 flag) for target resolution."""
+        """
+        Incident IOCs/severity and affected assets (with Tier-0 flag) for target resolution.
+
+        ``target_assets`` holds inventory assets named explicitly in the request, so
+        Tier-0 hosts need an admin even when they are not linked to the incident.
+        """
         context: Dict[str, Any] = {"incident_id": str(execution.incident_id) if execution.incident_id else None,
-                                   "iocs": {}, "assets": [], "severity": None}
+                                   "iocs": {}, "assets": [], "target_assets": [], "severity": None}
+        context["target_assets"] = await self._assets_named_in((execution.output or {}).get("parameters") or {})
         if not execution.incident_id:
             return context
         incident = await self.db.get(Incident, execution.incident_id)
@@ -559,18 +573,41 @@ class PlaybookService:
             by_id = {r.id: r for r in rows}
             for aid in asset_ids:
                 a = by_id.get(aid)
-                if a is None:
-                    continue
-                twin_crit = ((a.asset_metadata or {}).get("twin") or {}).get("criticality") if isinstance(a.asset_metadata, dict) else None
-                context["assets"].append({
-                    "id": str(a.id),
-                    "name": a.name,
-                    "hostname": a.hostname,
-                    "ip_address": a.ip_address,
-                    "criticality": _status_value(a.criticality),
-                    "tier0": a.criticality == AssetCriticality.PAYMENT_PAYROLL or twin_crit == "critical",
-                })
+                if a is not None:
+                    context["assets"].append(self._asset_info(a))
         return context
+
+    @staticmethod
+    def _asset_info(a: Asset) -> Dict[str, Any]:
+        twin_crit = ((a.asset_metadata or {}).get("twin") or {}).get("criticality") if isinstance(a.asset_metadata, dict) else None
+        return {
+            "id": str(a.id),
+            "name": a.name,
+            "hostname": a.hostname,
+            "ip_address": a.ip_address,
+            "criticality": _status_value(a.criticality),
+            "tier0": a.criticality == AssetCriticality.PAYMENT_PAYROLL or twin_crit == "critical",
+        }
+
+    async def _assets_named_in(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Assets whose id, hostname or IP is given as an explicit target parameter."""
+        names = set()
+        for key in ("host", "hostname", "asset_id", "target", "ip", "target_ip", "ips"):
+            value = params.get(key)
+            for item in value if isinstance(value, (list, tuple)) else [value]:
+                if item not in (None, ""):
+                    names.add(str(item).strip().lower())
+        if not names:
+            return []
+        ids = [u for u in (to_uuid(n) for n in names) if u]
+        rows = (await self.db.execute(
+            select(Asset).where(or_(
+                func.lower(Asset.hostname).in_(names),
+                func.lower(Asset.ip_address).in_(names),
+                Asset.id.in_(ids),
+            ))
+        )).scalars().all()
+        return [self._asset_info(a) for a in rows]
 
     # ── step-result / ledger helpers ────────────────────────────────────────
 

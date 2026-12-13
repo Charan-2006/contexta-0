@@ -215,6 +215,16 @@ export interface TimelineEvent {
   details?: string | null;
 }
 
+/** The calculated risk an incident was raised from (null when not linked). */
+export interface LinkedRisk {
+  id: string;
+  title: string;
+  bwvs_score: number; // 0-100
+  cve_id?: string | null;
+  asset_name?: string | null;
+  bwvs_components?: BWVSComponents | null;
+}
+
 export interface Incident {
   id: string;
   title: string;
@@ -231,6 +241,7 @@ export interface Incident {
   notes?: string | null;
   resolution?: string | null;
   resolved_at?: string | null;
+  linked_risk?: LinkedRisk | null;
   created_at: string;
   updated_at: string;
 }
@@ -403,7 +414,15 @@ export interface LedgerStats {
 export interface LedgerVerification {
   valid: boolean;
   message?: string;
-  blocks_verified?: number;
+  blocks_verified: number;
+  invalid_blocks: number[];
+  issues: string[] | null;
+  verification_time?: number; // seconds
+}
+
+export interface LedgerBlockPage {
+  blocks: LedgerBlock[];
+  total: number;
 }
 
 // ─── API SERVICES ─────────────────────────────────────────────────────────
@@ -969,6 +988,51 @@ export interface PersistedAnalysesResponse {
   runs: PersistedAnalysisRun[];
 }
 
+/** Measured from incident_analyses. Rates are null until the agent has run. */
+export interface AgentTelemetry {
+  state: "idle" | "operational" | "error";
+  runs_total: number;
+  window_runs: number; // rates below cover this many most recent runs
+  success_rate: number | null; // 0-1
+  failed_runs: number;
+  llm_runs: number;
+  fallback_runs: number;
+  avg_confidence_percent: number | null;
+  last_run_at: string | null;
+  last_status: string | null;
+  last_generated_by: string | null;
+  last_summary: string | null;
+  last_incident_id: string | null;
+  last_incident_title: string | null;
+}
+
+export interface AgentActivity {
+  id: string;
+  run_id: string | null;
+  agent_type: AgentType | "consensus" | string;
+  status: string | null;
+  generated_by: string | null;
+  summary: string | null;
+  confidence_percent: number;
+  incident_id: string;
+  incident_title: string;
+  created_at: string;
+}
+
+export interface AgentStatusResponse {
+  agents: Record<string, { name: string; type: string; status: string; telemetry: AgentTelemetry }>;
+  orchestrator_status: string;
+  llm_configured: boolean;
+  telemetry_source: string;
+  summary: {
+    runs_total: number;
+    runs_last_24h: number;
+    avg_duration_seconds: number | null;
+    last_run_at: string | null;
+  };
+  recent_activity: AgentActivity[];
+}
+
 export interface DemoDiscussionResponse {
   status: string;
   incident_id: "demo";
@@ -1005,8 +1069,9 @@ export const agentsApi = {
     return apiClient.post<DemoDiscussionResponse>(`/agents/analyze/demo?${query.toString()}`);
   },
 
-  getStatus: async (): Promise<Record<string, unknown>> => {
-    return apiClient.get<Record<string, unknown>>("/agents/status");
+  /** Registered agents plus telemetry measured from persisted analysis runs. */
+  getStatus: async (): Promise<AgentStatusResponse> => {
+    return apiClient.get<AgentStatusResponse>("/agents/status");
   },
 
   query: async (data: {
@@ -1035,6 +1100,11 @@ export const ledgerApi = {
     if (res && Array.isArray(res.blocks)) return res.blocks;
     if (res && Array.isArray(res.items)) return res.items;
     return [];
+  },
+
+  /** Newest blocks first, plus the chain's total length. */
+  getLatestBlocks: async (limit = 50): Promise<LedgerBlockPage> => {
+    return apiClient.get<LedgerBlockPage>(`/ledger/blocks?order=desc&limit=${limit}`);
   },
 
   getBlock: async (index: number): Promise<LedgerBlock> => {

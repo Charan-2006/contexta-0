@@ -1,11 +1,16 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCw, ShieldAlert, Calculator, Bot, BookOpen } from "lucide-react";
-import { risksApi, agentsApi, playbooksApi, type Risk } from "@/lib/api";
+import { incidentsApi, risksApi, type Risk } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { formatTimeAgo } from "@/lib/time";
+import { useToast } from "@/components/common/Toast";
+import { SkeletonRows } from "@/components/soc/SocPrimitives";
+import { runAgentDiscussionQuery } from "@/components/soc/discussionApi";
+import type { DiscussionMessage } from "@/components/soc/types";
 import AgentDiscussionModal from "./AgentDiscussionModal";
 import PlaybookModal from "./PlaybookModal";
-import { PLAYBOOKS, Playbook } from "../utils/playbooks";
 
 const C = {
   surface: "#0B1224",
@@ -30,49 +35,14 @@ interface DisplayRisk {
   name: string;
   score: number;
   severity: string;
-  affected: number;
+  affected: string;
   category: string;
   lastDetected: string;
   raw: Risk;
 }
 
-interface AgentMessage {
-  agent: "analyst" | "intel" | "forensics" | "business" | "response";
-  message: string;
-  timestamp: string;
-}
-
-function formatConsensusReport(report: unknown): string {
-  if (!report) return "";
-  if (typeof report === "string") return report;
-  if (typeof report === "object") {
-    const r = report as Record<string, unknown>;
-    const parts: string[] = [];
-    if (r.consensus_severity) parts.push(`Severity: ${String(r.consensus_severity).toUpperCase()}`);
-    if (typeof r.confidence_score === "number") parts.push(`Confidence: ${Math.round(r.confidence_score * 100)}%`);
-    if (r.executive_summary) parts.push(String(r.executive_summary));
-    if (Array.isArray(r.immediate_actions) && r.immediate_actions.length > 0) {
-      parts.push(`Actions: ${r.immediate_actions.map(String).join("; ")}`);
-    }
-    return parts.length > 0 ? parts.join(" | ") : JSON.stringify(r);
-  }
-  return String(report);
-}
-
-function formatTimeAgo(dateString: string): string {
-  const date = new Date(dateString);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMins / 60);
-  const diffDays = Math.floor(diffHours / 24);
-
-  if (diffMins < 60) return `${diffMins}m ago`;
-  if (diffHours < 24) return `${diffHours}h ago`;
-  return `${diffDays}d ago`;
-}
-
 export default function RisksView() {
+  const toast = useToast();
   const [risks, setRisks] = useState<DisplayRisk[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -82,12 +52,12 @@ export default function RisksView() {
   // Agent discussion modal
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [currentRiskName, setCurrentRiskName] = useState("");
-  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [messages, setMessages] = useState<DiscussionMessage[]>([]);
   const [agentLoading, setAgentLoading] = useState(false);
 
   // Playbook modal
-  const [isPlaybookModalOpen, setIsPlaybookModalOpen] = useState(false);
-  const [currentPlaybook, setCurrentPlaybook] = useState<Playbook | null>(null);
+  const [playbookRisk, setPlaybookRisk] = useState<Risk | null>(null);
+  const closePlaybook = useCallback(() => setPlaybookRisk(null), []);
 
   const fetchRisks = async (isRefresh = false) => {
     try {
@@ -100,18 +70,16 @@ export default function RisksView() {
         id: r.id,
         rank: index + 1,
         name: r.title || r.name || r.cve_id || "Unclassified Risk",
-        score: Math.round(r.bwvs_score ?? r.priority_score ?? 50),
-        severity: (r.severity || "HIGH").toUpperCase(),
-        affected: r.affected_assets_count || 1,
-        category: "Vulnerability",
-        lastDetected: r.updated_at ? formatTimeAgo(r.updated_at) : "Recent",
+        score: Math.round(r.bwvs_score),
+        severity: (r.severity || "UNKNOWN").toUpperCase(),
+        affected: r.asset_data?.name ? String(r.asset_data.name) : "No asset linked",
+        category: r.cve_data?.cisa_kev ? "CISA KEV" : "Vulnerability",
+        lastDetected: formatTimeAgo(r.last_seen || r.updated_at),
         raw: r,
       }));
       setRisks(mapped);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load risks";
-      setError(msg);
-      console.error("Risks API error:", err);
+      setError(errorText(err, "Risks could not be loaded"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -125,13 +93,12 @@ export default function RisksView() {
   const handleRecalculate = async () => {
     setRecalculating(true);
     try {
-      if (risks.length > 0 && risks[0].id) {
-        await risksApi.recalculate(risks[0].id);
-      }
-      await fetchRisks(true);
+      for (const risk of risks) await risksApi.recalculate(risk.id);
+      toast.success(`Recalculated BWVS for ${risks.length} risks.`);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to recalculate risks");
+      toast.error(err, "Risks could not be recalculated");
     } finally {
+      await fetchRisks(true); // some scores may have changed even if a later one failed
       setRecalculating(false);
     }
   };
@@ -140,72 +107,18 @@ export default function RisksView() {
     setCurrentRiskName(risk.name);
     setIsModalOpen(true);
     setAgentLoading(true);
-    setMessages([
-      {
-        agent: "analyst",
-        message: `Evaluating risk factor: ${risk.name}. Category: ${risk.category}, BWVS Score: ${risk.score}/100.`,
-        timestamp: new Date().toLocaleTimeString(),
-      },
-    ]);
-
+    setMessages([]);
     try {
-      const res = await agentsApi.analyze(risk.id);
-      const msgs: AgentMessage[] = [];
-      if (res.analyses) {
-        res.analyses.forEach((a) => {
-          msgs.push({
-            agent: (a.agent_type?.toLowerCase() as AgentMessage["agent"]) || "analyst",
-            message: `[${a.agent_type.toUpperCase()}] ${a.recommendations?.join(" ") || "Risk factors identified."}`,
-            timestamp: new Date().toLocaleTimeString(),
-          });
-        });
-      }
-      if (res.consensus_report) {
-        msgs.push({
-          agent: "response",
-          message: `[CONSENSUS] ${formatConsensusReport(res.consensus_report)}`,
-          timestamp: new Date().toLocaleTimeString(),
-        });
-      }
-      if (msgs.length > 0) setMessages(msgs);
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          agent: "business",
-          message: `Business Impact Analysis: High revenue criticality. Recommended immediate mitigation of ${risk.name}.`,
-          timestamp: new Date().toLocaleTimeString(),
-        },
-        {
-          agent: "response",
-          message: "Consensus reached: Trigger automated isolation and firewall policy update.",
-          timestamp: new Date().toLocaleTimeString(),
-        },
+      // Agents analyse incidents, so use the one raised from this risk when there is one.
+      const linked = (await incidentsApi.list({ page_size: 100 })).find((i) => i.risk_id === risk.id);
+      if (!linked) setCurrentRiskName(`${risk.name} (scripted demo: no incident is linked to this risk)`);
+      setMessages(await runAgentDiscussionQuery(risk.name, linked?.id));
+    } catch (err) {
+      setMessages([
+        { agent: "analyst", message: errorText(err, "Analysis could not be run"), timestamp: new Date().toLocaleTimeString() },
       ]);
     } finally {
       setAgentLoading(false);
-    }
-  };
-
-  const handlePlaybookClick = (risk: DisplayRisk) => {
-    const defaultPlaybook = Object.values(PLAYBOOKS)[0] ?? null;
-    setCurrentPlaybook(defaultPlaybook);
-    setIsPlaybookModalOpen(true);
-  };
-
-  const handleMitigateRisk = async () => {
-    try {
-      const playbooks = await playbooksApi.list();
-      if (playbooks && playbooks.length > 0) {
-        await playbooksApi.execute(playbooks[0].id, {
-          parameters: { target: "selected_risk" },
-        });
-      }
-      alert("Mitigation playbook executed successfully! Audit ledger updated.");
-      setIsPlaybookModalOpen(false);
-      await fetchRisks(true);
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to execute mitigation playbook");
     }
   };
 
@@ -256,7 +169,7 @@ export default function RisksView() {
           </button>
           <button
             onClick={handleRecalculate}
-            disabled={recalculating}
+            disabled={recalculating || loading || risks.length === 0}
             style={{
               background: `${C.accent}22`,
               border: `1px solid ${C.accent}55`,
@@ -341,7 +254,7 @@ export default function RisksView() {
           >
             {critRisks}
           </div>
-          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>Immediate exploit hazard</div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>BWVS 80 and above</div>
         </div>
 
         <div
@@ -367,7 +280,7 @@ export default function RisksView() {
           >
             {highRisks}
           </div>
-          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>High blast radius</div>
+          <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>BWVS 60-79</div>
         </div>
 
         <div
@@ -407,15 +320,16 @@ export default function RisksView() {
         }}
       >
         {loading && risks.length === 0 ? (
-          <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center font-mono text-xs">
-            <Loader2 className="w-6 h-6 animate-spin text-cyan-400 mb-2" />
-            CALCULATING BUSINESS-WEIGHTED SCORES...
-          </div>
+          <div className="p-4"><SkeletonRows rows={8} height={36} /></div>
+        ) : risks.length === 0 && error ? (
+          <div className="p-12 text-center text-slate-400 text-xs">Risks are unavailable right now.</div>
         ) : risks.length === 0 ? (
           <div className="p-12 text-center text-slate-400 font-mono">
             <ShieldAlert className="w-10 h-10 text-slate-500 mx-auto mb-2 opacity-60" />
             <p className="text-sm font-semibold text-slate-300">NO ACTIVE RISKS CATALOGUED</p>
-            <p className="text-xs text-slate-500 mt-1">Click &ldquo;RECALCULATE BWVS&rdquo; above to run the scoring engine.</p>
+            <p className="text-xs text-slate-500 mt-1">
+              Risks appear when a tracked CVE matches software on an asset. The scheduler checks every 15 minutes.
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -432,7 +346,7 @@ export default function RisksView() {
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>CATEGORY</th>
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>BWVS SCORE</th>
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>SEVERITY</th>
-                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>AFFECTED</th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>ASSET</th>
                   <th className="px-4 py-3 text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>LAST SEEN</th>
                   <th className="px-4 py-3 text-right text-xs font-bold tracking-wider" style={{ color: C.muted, fontSize: 10 }}>ACTIONS</th>
                 </tr>
@@ -486,7 +400,7 @@ export default function RisksView() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-300 font-mono">
-                        {risk.affected} asset(s)
+                        {risk.affected}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-400 font-mono">
                         {risk.lastDetected}
@@ -505,7 +419,7 @@ export default function RisksView() {
                           <span>DISCUSS</span>
                         </button>
                         <button
-                          onClick={() => handlePlaybookClick(risk)}
+                          onClick={() => setPlaybookRisk(risk.raw)}
                           style={{
                             background: "rgba(167,139,250,0.15)",
                             border: "1px solid rgba(167,139,250,0.45)",
@@ -534,12 +448,7 @@ export default function RisksView() {
         isLoading={agentLoading}
       />
 
-      <PlaybookModal
-        isOpen={isPlaybookModalOpen}
-        onClose={() => setIsPlaybookModalOpen(false)}
-        playbook={currentPlaybook}
-        onMitigate={handleMitigateRisk}
-      />
+      <PlaybookModal risk={playbookRisk} onClose={closePlaybook} />
     </div>
   );
 }

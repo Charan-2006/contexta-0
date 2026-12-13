@@ -18,16 +18,16 @@ export default function SocDigitalTwinTab({
     <div>
       <div style={{ display: "grid", gridTemplateColumns: "3fr 1fr", gap: 16 }}>
         <Card glow={C.cyan}>
-          <Label color={C.cyan}>NETWORK TOPOLOGY — LIVE ATTACK PATHS</Label>
+          <Label color={C.cyan}>NETWORK TOPOLOGY — ASSETS WITH OPEN INCIDENTS</Label>
           <div style={{ display: "flex", gap: 12, marginBottom: 8, flexWrap: "wrap" }}>
             <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, color: C.muted }}>
-              <span style={{ color: C.red }}>──</span> Attack path
+              <span style={{ color: C.red }}>──</span> Link to an affected asset
             </span>
             <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, color: C.muted }}>
-              <span style={{ color: C.green }}>●</span> Healthy node
+              <span style={{ color: C.green }}>●</span> No open incident (colour = criticality)
             </span>
             <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, color: C.muted }}>
-              <span style={{ color: C.red }}>●</span> Compromised node
+              <span style={{ color: C.red }}>●</span> Open incident on this asset
             </span>
           </div>
           <SocTopologyCanvas nodes={twinGraph.nodes} edges={twinGraph.edges} threats={threats} />
